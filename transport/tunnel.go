@@ -23,8 +23,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nuid"
@@ -319,8 +322,18 @@ func dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Co
 	return dialOn(ctx, nc, dataChannel, host, first)
 }
 
+// A fixed route may use a short alias instead of a gateway host ID.
+// Keep the host one literal NATS token on both channels.
+func hostToken(host string) bool {
+	return host != "" && host != "*" && host != ">" && utf8.ValidString(host) &&
+		!strings.ContainsAny(host, ".\x00") && !strings.ContainsFunc(host, unicode.IsSpace)
+}
+
 // dialOn opens a stream to host on channel (dataChannel or controlChannel).
 func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []byte) (net.Conn, error) {
+	if !hostToken(host) {
+		return nil, nats.ErrBadSubject
+	}
 	s := nuid.Next()
 	prefix := channel + "." + host + "." + s
 	in, err := nc.SubscribeSync(prefix + ".down")
@@ -359,6 +372,9 @@ func Listen(nc *nats.Conn, host string) (*Listener, error) {
 }
 
 func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
+	if !hostToken(host) {
+		return nil, nats.ErrBadSubject
+	}
 	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn), done: make(chan struct{})}
 	sub, err := nc.Subscribe(channel+"."+host+".open", l.opened)
 	if err != nil {

@@ -136,6 +136,51 @@ func TestHTTPSThroughTunnel(t *testing.T) {
 	}
 }
 
+// A bad host must fail before touching the connection, including on the
+// control channel. A nil connection would otherwise give ErrInvalidConnection.
+func TestHostToken(t *testing.T) {
+	for _, host := range []string{"", ".", "*", ">", "a.b", "a.*", ".a", "a.", "a b", "a\tb", "a\rb", "a\nb", "a\fb", "a\u00a0b", "a\x00b", "\xff"} {
+		if _, err := Dial(t.Context(), nil, host, nil); !errors.Is(err, nats.ErrBadSubject) {
+			t.Errorf("Dial(%q): %v", host, err)
+		}
+		if _, err := DialName(t.Context(), nil, host, "example.test"); !errors.Is(err, nats.ErrBadSubject) {
+			t.Errorf("DialName(%q): %v", host, err)
+		}
+		if _, err := Listen(nil, host); !errors.Is(err, nats.ErrBadSubject) {
+			t.Errorf("Listen(%q): %v", host, err)
+		}
+		if _, err := DialControl(t.Context(), nil, host, "example.test", ""); !errors.Is(err, nats.ErrBadSubject) {
+			t.Errorf("DialControl(%q): %v", host, err)
+		}
+		if _, err := ListenControl(nil, host); !errors.Is(err, nats.ErrBadSubject) {
+			t.Errorf("ListenControl(%q): %v", host, err)
+		}
+	}
+	// Fixed aliases can be shorter than DNS gateway IDs. Only standalone
+	// * and > tokens are NATS wildcards.
+	connect := hub(t)
+	nc, gw := connect(), connect()
+	for _, host := range []string{"h1", "Desk_A-1", "romø", "desk*east", "a>b"} {
+		ln, err := Listen(nc, host)
+		if err != nil {
+			t.Fatalf("Listen(%q): %v", host, err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		c, err := DialName(ctx, gw, host, "example.test")
+		cancel()
+		if err != nil {
+			t.Fatalf("DialName(%q): %v", host, err)
+		}
+		_ = c.Close()
+		in, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = in.Close()
+	}
+}
+
 // A host refuses an open it can't read; a host nobody serves gives no stream.
 func TestDialRefused(t *testing.T) {
 	connect := hub(t)
@@ -149,9 +194,11 @@ func TestDialRefused(t *testing.T) {
 	if _, err := Listen(host, "h2"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := gw.Request("tunnel.h2.open", []byte("../x"), 2*time.Second)
-	if err != nil || string(res.Data) != "bad open" {
-		t.Fatalf("bad open answered %v %v", res, err)
+	for _, token := range []string{"../x", strings.Repeat("x", streamLen-1) + ".", strings.Repeat("*", streamLen)} {
+		res, err := gw.Request("tunnel.h2.open", []byte(token), 2*time.Second)
+		if err != nil || string(res.Data) != "bad open" {
+			t.Fatalf("bad open %q answered %v %v", token, res, err)
+		}
 	}
 }
 
