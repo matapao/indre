@@ -11,7 +11,7 @@ Indre is the Go transport library used by [WebApps](https://github.com/matapao/w
 | `capsule` | NATS streams, gateway routing, pairing and pinned control connections |
 | `local` | An optional embedded NATS server for private, paired Wi-Fi and upstream leaf connections |
 
-Start with the [wire format](spec/wires-v1.txt), [import rules](spec/imports-v1.txt) and [local broker setup](spec/leaf.txt). Starting a local broker with only a host ID opens no network listeners. Wi-Fi and leaf connections require separate, explicit configuration.
+Starting a local broker with only a host ID opens no network listeners. Wi-Fi and leaf connections require separate, explicit configuration.
 
 ## Checks
 
