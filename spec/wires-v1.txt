@@ -1,0 +1,47 @@
+Indre multiplexed frames (opt in)
+
+The WebSocket subprotocol is indre.wires.v1. Verify the negotiated protocol
+before use. Each binary WebSocket message is exactly one frame. Do not
+reinterpret rooms traffic. The webapps.rooms.v1 format and endpoint do
+not change. The underlying session supplies the authenticated principal.
+A frame number or wire name never confers access.
+
+     wire (uvarint) | flags (1 byte) | length (uvarint) | payload (length bytes)
+
+Integers use canonical unsigned base-128, least significant group first,
+with bit 7 meaning more. Wire ids are 1..4294967295, scoped to this socket.
+Payloads have at most 65536 bytes. Reject overlong numbers, trailing or
+truncated bytes, unknown wires and unsupported flags by ending the session.
+
+Flags are exclusive. In each direction:
+  0   ordered data (empty allowed)
+  1   droppable data (a newer sample may replace consecutive unsent
+      droppable data on the same wire)
+  2   end of data, length zero
+  4   terminal error, 1..256 bytes of UTF-8, safe to show the peer
+  8   credit, payload is one positive uvarint
+
+Both sides bind the same id before data transfer. The transport accepts
+only ids authorized by the host. It never discovers or opens a resource
+from an unrecognized id. Bindings are specific to a session and cannot
+be reused for another target. The transport itself carries no credentials.
+
+Each direction on each wire starts with 65536 credit units. A data frame
+costs max(1024, payload length). This bounds small and empty frames too.
+Debit before sending. A reader returns the same units only after consuming
+or dropping that data. Credits may be coalesced. Never exceed the initial
+window. Stop on excess credit or a receive-window violation. Other flags
+cost nothing. Credit may still be returned after end. An end or error
+follows all prior data on that wire, even when data has to wait for credit.
+It closes only its direction. No further data or terminal can follow it.
+
+Schedule one frame per ready wire per round, skipping stalled wires. Keep
+bounded queues. An application reaching the bound must wait or fail. A
+terminal frame may always be queued after accepted data. Readers observe
+all buffered data before the final EOF or error. Socket failure ends all
+wires. A host also caps the sum of wire reservations per application.
+
+Examples in hex
+  ac 02 00 02 61 62   wire 300, data "ab"
+  ac 02 08 02 80 08   wire 300, return 1024 units
+  ac 02 02 00         wire 300, end

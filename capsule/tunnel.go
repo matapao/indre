@@ -1,0 +1,444 @@
+// Package capsule carries a byte stream over NATS subjects, as a net.Conn on
+// both ends: a gateway opens a stream to a host, and the host takes it as a
+// connection of its listener (Listen). A stream is one of two kinds:
+//
+//   - a device's own TLS (Dial), for a fixed name whose certificate the host
+//     holds: only the host ends it, and the gateway and the NATS server carry
+//     ciphertext;
+//   - what a device sent inside the TLS the gateway ended (DialName), for a
+//     random name under the gateway's zone: the host gets those bytes as they
+//     came, and the name the device asked for, and nothing else.
+//
+// Subjects, for a host named h and a stream s: the gateway asks tunnel.h.open
+// with s and either the stream's first bytes (the device's TLS hello, so the
+// host's answer comes with the open's, a round trip sooner) or "/" and the
+// name, then sends on tunnel.h.s.up, and hears on tunnel.h.s.down. An empty
+// message ends a direction. Peers can agree on sequence numbers and a bounded
+// window in the NATS headers. The stream's bytes are unchanged.
+package capsule
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nuid"
+)
+
+// chunk is the most a message carries: well within the server's payload.
+const chunk = 32 * 1024
+
+// addr is a tunnel's end, for net.Conn's addresses: the device's own is the
+// gateway's to know, never the host's.
+type addr string
+
+func (addr) Network() string  { return "nats" }
+func (a addr) String() string { return string(a) }
+
+// A reader must not have to call Read to let a writer get credit. The
+// subscription pump runs independently and queues at most one window.
+type conn struct {
+	nc         *nats.Conn
+	in         *nats.Subscription
+	out, name  string
+	reconnects uint64
+	status     chan nats.Status
+
+	writeMu                     sync.Mutex // one Write at a time, including waits for credit
+	mu                          sync.Mutex
+	changed                     *sync.Cond
+	readDeadline, writeDeadline time.Time
+	buf                         []byte
+	queue                       chan []byte
+	flow                        *window
+	err                         error // terminal receive error, including an orderly EOF
+	closed                      bool
+}
+
+func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) *conn {
+	c := &conn{nc: nc, out: out, in: in, buf: first, queue: make(chan []byte, credits),
+		reconnects: nc.Stats().Reconnects, status: nc.StatusChanged(nats.RECONNECTING, nats.DISCONNECTED, nats.CLOSED)}
+	c.changed = sync.NewCond(&c.mu)
+	if !c.connected() {
+		c.finish(net.ErrClosed)
+		return c
+	}
+	if negotiated {
+		c.flow = &window{}
+		// One window of chunks, one of acknowledgments and the final close.
+		if err := in.SetPendingLimits(2*credits+1, (2*credits+1)*(chunk+256)); err != nil {
+			c.finish(err)
+			return c
+		}
+	}
+	go c.receive()
+	go c.watch()
+	return c
+}
+
+// Core NATS cannot replay data missed during a disconnect. A slow subscription
+// can lose the last packet too, with no later sequence number to expose it.
+func (c *conn) watch() {
+	select {
+	case <-c.status:
+	case <-c.in.StatusChanged(nats.SubscriptionSlowConsumer, nats.SubscriptionClosed):
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.interrupted()
+}
+
+func (c *conn) interrupted() {
+	// If only this subscription dropped data, the opposite writer is still
+	// connected. Release it even when no further data or credit is coming.
+	if c.err == nil && c.flow != nil && c.connected() {
+		_ = c.publish(seqHeader, 0, nil)
+	}
+	c.finish(net.ErrClosed)
+}
+
+// finish runs under mu. Unsubscribing wakes the pump, and removing the status
+// listener wakes the watcher, even if no application goroutine is reading.
+func (c *conn) finish(err error) {
+	if c.err != nil {
+		return
+	}
+	c.err = err
+	c.changed.Broadcast()
+	_ = c.in.Unsubscribe()
+	c.nc.RemoveStatusListener(c.status)
+}
+
+func (c *conn) receive() {
+	for m, err := range c.in.Msgs() {
+		c.mu.Lock()
+		switch {
+		case err != nil || !c.connected():
+			c.interrupted()
+		case c.err == nil:
+			if err := c.accept(m); err != nil {
+				c.finish(err)
+			}
+		}
+		stopped := c.err != nil
+		c.mu.Unlock()
+		if stopped {
+			return
+		}
+	}
+}
+
+func (c *conn) connected() bool {
+	return c.nc.IsConnected() && c.nc.Stats().Reconnects == c.reconnects
+}
+
+// A new deadline wakes all affected calls. Each rechecks its current deadline
+// under mu, including when a previous timer raced with a deadline extension.
+func (c *conn) wait(deadline time.Time) {
+	if !deadline.IsZero() {
+		timer := time.AfterFunc(time.Until(deadline), func() {
+			c.mu.Lock()
+			c.changed.Broadcast()
+			c.mu.Unlock()
+		})
+		defer timer.Stop()
+	}
+	c.changed.Wait()
+}
+
+func expired(t time.Time) bool { return !t.IsZero() && !time.Now().Before(t) }
+
+func (c *conn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		switch {
+		case c.closed:
+			return 0, net.ErrClosed
+		case len(c.buf) == 0 && len(c.queue) == 0 && c.err != nil:
+			return 0, c.err
+		case expired(c.readDeadline):
+			return 0, os.ErrDeadlineExceeded
+		case len(p) == 0:
+			return 0, nil
+		case len(c.buf) == 0 && len(c.queue) == 0:
+			c.wait(c.readDeadline)
+			continue
+		}
+		break
+	}
+	if len(c.buf) == 0 {
+		c.buf = <-c.queue
+		if c.flow != nil {
+			c.flow.owe = true
+		} else {
+			c.changed.Broadcast()
+		}
+	}
+	n := copy(p, c.buf)
+	c.buf = c.buf[n:]
+	if f := c.flow; f != nil && f.owe && len(c.buf) == 0 && c.err == nil {
+		f.owe = false
+		f.read++
+		if err := c.publish(ackHeader, f.read, nil); err != nil {
+			c.finish(err)
+		}
+	}
+	return n, nil
+}
+
+func (c *conn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	n := 0
+	for {
+		k := min(len(p), chunk)
+		if err := c.write(p[:k]); err != nil {
+			return n, err
+		}
+		n += k
+		if k == len(p) {
+			return n, nil
+		}
+		p = p[k:]
+	}
+}
+
+func (c *conn) writeError() error {
+	if c.closed {
+		return net.ErrClosed
+	}
+	if errors.Is(c.err, io.EOF) {
+		// Legacy EOF ends only the incoming direction. A negotiated FIN
+		// also ends the supply of credit for any pending writes.
+		if c.flow == nil {
+			return nil
+		}
+		return net.ErrClosed
+	}
+	return c.err
+}
+
+func (c *conn) write(p []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		if err := c.writeError(); err != nil {
+			return err
+		}
+		switch {
+		case !c.connected():
+			c.finish(net.ErrClosed)
+			return net.ErrClosed
+		case expired(c.writeDeadline):
+			return os.ErrDeadlineExceeded
+		case len(p) == 0:
+			return nil
+		case c.flow != nil && c.flow.sent-c.flow.acked >= credits:
+			c.wait(c.writeDeadline)
+		default:
+			err := c.send(p)
+			if err != nil {
+				c.finish(err)
+			}
+			return err
+		}
+	}
+}
+
+// Close is independent of credit. A blocked writer is woken before returning.
+func (c *conn) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	if c.writeError() == nil && c.connected() {
+		_ = c.send(nil)
+	}
+	c.closed = true
+	c.finish(net.ErrClosed)
+	return nil
+}
+
+func (c *conn) LocalAddr() net.Addr  { return addr(c.out) }
+func (c *conn) RemoteAddr() net.Addr { return addr(c.in.Subject) }
+
+func (c *conn) SetDeadline(t time.Time) error      { return c.setDeadline(t, true, true) }
+func (c *conn) SetReadDeadline(t time.Time) error  { return c.setDeadline(t, true, false) }
+func (c *conn) SetWriteDeadline(t time.Time) error { return c.setDeadline(t, false, true) }
+func (c *conn) setDeadline(t time.Time, read, write bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	if read {
+		c.readDeadline = t
+	}
+	if write {
+		c.writeDeadline = t
+	}
+	c.changed.Broadcast()
+	return nil
+}
+
+// Dial opens a stream to host, its first bytes sent with the open: the host
+// reads them first. What else is written goes once the host has the stream.
+func Dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Conn, error) {
+	if len(first) > 0 && first[0] == '/' {
+		return nil, errors.New("a stream's first bytes are a TLS record") // "/" begins a name
+	}
+	return dial(ctx, nc, host, first)
+}
+
+// DialName opens a stream to host for what a device sent inside a TLS the
+// gateway ended, asking for name: the host gets the name with the open.
+func DialName(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, error) {
+	if !ValidName(name) {
+		return nil, errors.New("not a name")
+	}
+	return dial(ctx, nc, host, []byte("/"+name))
+}
+
+// NameOf is the name a stream was opened for by DialName, "" for any other
+// connection.
+func NameOf(c net.Conn) string {
+	if t, ok := c.(*conn); ok {
+		return t.name
+	}
+	return ""
+}
+
+func dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Conn, error) {
+	return dialOn(ctx, nc, dataChannel, host, first)
+}
+
+// dialOn opens a stream to host on channel (dataChannel or controlChannel).
+func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []byte) (net.Conn, error) {
+	s := nuid.Next()
+	prefix := channel + "." + host + "." + s
+	in, err := nc.SubscribeSync(prefix + ".down")
+	if err != nil {
+		return nil, err
+	}
+	request := &nats.Msg{Subject: channel + "." + host + ".open", Data: append([]byte(s), first...)}
+	if nc.HeadersSupported() {
+		request.Header = offer()
+	}
+	res, err := nc.RequestMsgWithContext(ctx, request)
+	if err == nil && string(res.Data) != "ok" {
+		err = errors.New("host refused: " + string(res.Data))
+	}
+	if err != nil {
+		_ = in.Unsubscribe()
+		return nil, err
+	}
+	return stream(nc, prefix+".up", in, nil, offered(request) && offered(res)), nil
+}
+
+// Listener is a host's end: each stream a gateway opens is a connection.
+type Listener struct {
+	nc      *nats.Conn
+	channel string // dataChannel or controlChannel
+	host    string
+	open    *nats.Subscription
+	conns   chan net.Conn
+	done    chan struct{}
+	once    sync.Once
+}
+
+// Listen takes the streams gateways open to host.
+func Listen(nc *nats.Conn, host string) (*Listener, error) {
+	return listenOn(nc, dataChannel, host)
+}
+
+func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
+	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn), done: make(chan struct{})}
+	sub, err := nc.Subscribe(channel+"."+host+".open", l.opened)
+	if err != nil {
+		return nil, err
+	}
+	l.open = sub
+	// Once the server has it an open comes; while the hub is away, the client
+	// subscribes again as it reconnects.
+	_ = nc.Flush()
+	return l, nil
+}
+
+func (l *Listener) opened(m *nats.Msg) {
+	if len(m.Data) < streamLen || !validStream(string(m.Data[:streamLen])) {
+		_ = m.Respond([]byte("bad open"))
+		return
+	}
+	prefix := l.channel + "." + l.host + "." + string(m.Data[:streamLen])
+	in, err := l.nc.SubscribeSync(prefix + ".up")
+	if err != nil {
+		_ = m.Respond([]byte("no stream"))
+		return
+	}
+	first, name := m.Data[streamLen:], ""
+	if len(first) > 0 && first[0] == '/' {
+		if name, first = string(first[1:]), nil; !ValidName(name) {
+			_ = in.Unsubscribe()
+			_ = m.Respond([]byte("bad open"))
+			return
+		}
+	}
+	negotiated := offered(m)
+	c := stream(l.nc, prefix+".down", in, first, negotiated)
+	c.name = name
+	reply := &nats.Msg{Data: []byte("ok")}
+	if negotiated {
+		reply.Header = offer()
+	}
+	if err := m.RespondMsg(reply); err != nil {
+		_ = c.Close()
+		return
+	}
+	select {
+	case l.conns <- c:
+	case <-l.done:
+		_ = c.Close()
+	}
+}
+
+func (l *Listener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *Listener) Close() error {
+	l.once.Do(func() {
+		close(l.done)
+		_ = l.open.Unsubscribe()
+	})
+	return nil
+}
+
+func (l *Listener) Addr() net.Addr { return addr(l.channel + "." + l.host) }
+
+// streamLen is a stream id's length: a NUID's.
+const streamLen = 22
+
+// validStream is a stream id as Dial makes them: a NUID, 22 of 0-9, A-Z, a-z.
+func validStream(s string) bool {
+	if len(s) != streamLen {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
+}

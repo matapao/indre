@@ -1,0 +1,69 @@
+An optional local NATS server
+
+Import github.com/matapao/indre/local explicitly. Existing gateways, direct
+clients and browser routes do not start a broker. The minimal setup in Go
+is
+
+    b, err := local.Start(local.Config{Host: host})
+    if err != nil { return err }
+    defer b.Close()
+
+Use a valid capsule host id, 8 to 32 lowercase letters or digits. Accept
+from b.Local() and open the other end with b.Dial(ctx). Both use the same
+capsule streams as a gateway. Both NATS clients are in-process only.
+There is no network listener, upstream, discovery or storage by default.
+
+A paired device on Wi-Fi
+
+Before Start, set Config.WiFi to a *local.WiFi with one private interface
+Address (netip.AddrPort), a server Certificate and a DevicePassword from
+pairing. Supply an independent random secret such as crypto/rand.Text().
+The bind requires a literal RFC 1918 or IPv6 ULA address and a nonzero port.
+Verify the interface and its routing locally. An address alone cannot tell
+which network a machine is on.
+
+Accept from b.WiFi(). The native peer connects to this address using
+nats.TLSHandshakeFirst(), nats.Secure with TLS 1.3, its paired trust roots
+and server name, and nats.UserInfo("device", password). It then calls
+capsule.Dial(ctx, nc, host, nil). A Wi-Fi broker needs no upstream.
+
+Use one paired device and one trust domain per instance. Never share this
+credential. The device may open and write streams for that host and read
+their responses, including its account's request inboxes. In-process host
+roles cannot log in from a socket. Wi-Fi, private and leaf subjects live
+in separate accounts without imports, even when the names are identical.
+Close the broker and rotate credentials on revocation or replacement.
+
+A separately authorized leaf
+
+Set Config.Leaf only for an explicit remote route. Supply a single Hub
+IP and port, HubName, HubRoots and a dedicated NATS User and random Password.
+The leaf connects outbound using TLS 1.3 first. Discovered servers are
+ignored. Start waits for local readiness. Authentication failure or an
+outage leaves local streams available while NATS retries the leaf.
+
+Only the leaf account participates. The local host subscribes to
+tunnel.H.open and tunnel.H.*.up, publishes tunnel.H.*.down and can answer
+an open once. No control, app, room or private-account subjects are shared.
+The hub must restrict its leaf identity independently. In the isolated
+NATS 2.15.3 test, a one-reply grant alone did not forward a normal capsule
+open reply. The fixture reserves _INBOX.H.> for that host, allows its leaf
+to publish there and uses nats.CustomInboxPrefix("_INBOX."+host) on the
+peer. Do not broaden an existing gateway or enrollment grant for this.
+A deployed hub would need its own policy review and explicit provisioning.
+
+Supply a separate end-to-end Certificate and dedicated DeviceRoots.
+b.Leaf() is a TLS 1.3 listener requiring a verified device certificate.
+The remote endpoint uses capsule.Dial followed by tls.Client with paired
+server trust and a device certificate. Complete TLS before handling any
+application traffic. The hub still sees subjects, sizes, timing and TLS
+handshake metadata. Keep sensitive values out of routing names.
+
+Limits and checks
+
+Applications still authorize each request. Set deadlines on accepted
+streams. A broken upstream leaf does not disconnect the in-process NATS
+clients, so abandoned streams can otherwise wait indefinitely. This library
+adds no automatic route export, LAN discovery, pairing or credential store.
+The synthetic loopback tests run with go test -race ./local. They exercise
+all three paths together, including Wi-Fi isolation and a hub traffic tap.

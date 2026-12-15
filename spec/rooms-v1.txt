@@ -1,0 +1,38 @@
+WebApps room protocol
+
+Open a WebSocket at /.webapps/rooms with subprotocol webapps.rooms.v1.
+The application is bound by the server. Browsers supply the exact app
+Origin. Omission of Origin gives only the right to attempt a join using an
+invite, single-use ticket, code or resume secret for that app. After joining
+that client may send, set member state, ask the time or leave. This never
+grants authority to open or list rooms, change room metadata or make links.
+
+Text messages are CloudEvents 1.0 JSON. Supply id, source and type. Example
+{"specversion":"1.0","id":"1","source":"/page","type":"webapps.room.join","data":{"room":"R","ticket":"T"}}
+Use the webapps.room. prefix for open, join, send, state, link, meta, list,
+close and leave. Responses and announcements with that prefix are opened,
+welcome, message, members, leader, linked, rooms, closed, error and ok.
+Additional types are webapps.qr, webapps.qrcode and webapps.time. Replies
+use inreplyto with the request id. Use to = all (default, excludes self),
+leader, or a member number, and channel = 0..255. The server replaces from
+and source with the authenticated sender and removes caller-supplied
+inreplyto. A channel number has meaning only in that room.
+
+Binary messages begin with three octets followed by the payload. The octets
+are channel, destination (0 for all, 255 for leader, otherwise member), flags
+(low bit allows dropping). On receipt the second octet is the sender number.
+The server skips droppable frames for readers 32 messages behind and ends a
+connection whose 512-frame queue overflows. Limits include 128 KiB text,
+5 MiB frames, 8 KiB member state and 4 KiB metadata. Defaults are eight
+participants and four observers. The first participant leads. After 2.5 s
+away, leadership passes to the lowest connected participant. There can be
+64 rooms per app and 256 per host.
+
+Sealing is opt-in at the clients. Generate 32 random bytes on open. Share
+that room key out of band, e.g. webapps.key in a link fragment, never in a
+request or a typed code. Encrypt JSON data (UTF-8), member state and binary
+payloads using AES-256-GCM with a fresh 12-byte random IV per encryption and
+the UTF-8 room id as additional authenticated data. Concatenate IV, ciphertext
+and the 16-byte tag. For JSON use {"sealed":"<unpadded base64url>"}.
+Leave the binary header in the clear. Metadata, membership and routing
+remain visible. Reject unauthenticated content in a sealed room.

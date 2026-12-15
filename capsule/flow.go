@@ -1,0 +1,78 @@
+package capsule
+
+import (
+	"io"
+	"strconv"
+
+	"github.com/nats-io/nats.go"
+)
+
+// Only an offer and matching reply enable flow control. The open payload and
+// response stay byte-for-byte compatible with a peer that ignores headers.
+const (
+	flowHeader  = "Indre-Flow"
+	flowVersion = "1"
+	seqHeader   = "Indre-Seq"
+	ackHeader   = "Indre-Ack"
+	credits     = 16 // 512 KiB at most outstanding in each direction
+)
+
+func offer() nats.Header { return nats.Header{flowHeader: {flowVersion}} }
+
+func offered(m *nats.Msg) bool {
+	return len(m.Header[flowHeader]) == 1 && m.Header.Get(flowHeader) == flowVersion
+}
+
+type window struct {
+	sent, acked    uint64
+	received, read uint64
+	owe            bool // the open's first bytes consume no credit
+}
+
+// Each direction has independent sequence numbers starting at 1. An empty
+// sequenced message is FIN. Sequence zero resets a damaged stream.
+func (c *conn) publish(key string, num uint64, data []byte) error {
+	return c.nc.PublishMsg(&nats.Msg{Subject: c.out, Header: nats.Header{key: {strconv.FormatUint(num, 10)}}, Data: data})
+}
+
+func (c *conn) send(data []byte) error {
+	if c.flow == nil {
+		return c.nc.Publish(c.out, data)
+	}
+	c.flow.sent++
+	return c.publish(seqHeader, c.flow.sent, data)
+}
+
+func (c *conn) accept(m *nats.Msg) error {
+	if f := c.flow; f != nil {
+		if len(m.Header[ackHeader]) == 1 && len(m.Header[seqHeader]) == 0 && len(m.Data) == 0 &&
+			f.acked < f.sent && m.Header.Get(ackHeader) == strconv.FormatUint(f.acked+1, 10) {
+			f.acked++
+			c.changed.Broadcast()
+			return nil
+		}
+		if len(m.Header[seqHeader]) != 1 || len(m.Header[ackHeader]) != 0 ||
+			m.Header.Get(seqHeader) != strconv.FormatUint(f.received+1, 10) || len(m.Data) > chunk ||
+			len(m.Data) > 0 && f.received-f.read >= credits {
+			if m.Header.Get(seqHeader) != "0" {
+				_ = c.publish(seqHeader, 0, nil)
+			}
+			return io.ErrUnexpectedEOF
+		}
+		f.received++
+	}
+	if len(m.Data) == 0 {
+		return io.EOF
+	}
+	// Legacy peers have no window. Preserve their NATS subscription's queue
+	// while the reader catches up. Negotiated peers always have a slot.
+	for len(c.queue) == cap(c.queue) && c.err == nil {
+		c.changed.Wait()
+	}
+	if c.err != nil {
+		return c.err
+	}
+	c.queue <- m.Data
+	c.changed.Broadcast()
+	return nil
+}

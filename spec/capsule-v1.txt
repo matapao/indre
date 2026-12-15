@@ -1,0 +1,41 @@
+Indre stream transport over NATS
+
+A stream belongs to one host H and one channel C. C is tunnel for data or
+control for connectors. The gateway requests C.H.open. Subscribe first to
+C.H.S.down. S is a new 22-byte alphanumeric NUID per stream. An open body
+starts with the ASCII bytes of S, without a separator. The remaining bytes
+are either the start of the stream (possibly empty) or "/" followed by the
+requested DNS name if the data edge terminated TLS. A listener subscribes
+to C.H.S.up before it replies. The only successful reply body is "ok".
+
+Without negotiated extensions, publish up to 32768 bytes per message on
+C.H.S.up from the gateway and C.H.S.down from the host. Receive in order.
+A zero-length body ends that direction. No retransmission, window or
+sequence check exists in this version. Stream identifiers are routing
+information. Authorization comes from the broker's per-user permissions,
+then from authentication at the receiving endpoint.
+
+For a sealed device name, forward the original TLS handshake and byte stream.
+The device verifies the shell's chain under its own installed root. A public
+edge name instead terminates at the data edge and forwards plaintext.
+Control never shares the data channel. A control gateway terminates the
+chat's public TLS, then speaks TLS 1.3 inside a control stream. The connector
+name starts with the first 26 lowercase base32 characters of SHA-256 of its
+DER SubjectPublicKeyInfo, followed by H. The edge checks that pin and ALPN.
+Only the control edge and the destination shell see the chat in plaintext.
+
+Negotiated flow control
+
+An opener may add the NATS header Indre-Flow: 1. Only a matching header
+in the successful reply enables this extension. Otherwise use the original
+framing above. Neither the subjects nor the open body change.
+
+Each direction allows sixteen outstanding data chunks of up to 32768 bytes.
+Data carries Indre-Seq, a decimal sequence starting at 1. Initial bytes in
+the open are exempt. Return an empty Indre-Ack with the same decimal number
+on the opposite subject when that chunk has fully drained. It grants one
+slot and has no sequence of its own. A sequenced empty message is FIN. It
+needs no credit and ends further writes. Read already queued data first.
+Indre-Seq: 0 with an empty body resets a damaged stream. Fail the stream on
+lost order, an invalid grant, an overrun or a broker disconnect. A silent
+peer that stops sending still needs a deadline or a bridge lifetime limit.
