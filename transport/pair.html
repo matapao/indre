@@ -7,14 +7,14 @@ h1{font-size:21px;margin:0 0 8px}p{margin:8px 0}.fp{font:600 14px ui-monospace,m
 a.go{background:#1d2421;color:#fff}.small{font-size:13px;color:#5f6b65}
 </style></head><body data-zone="{{.}}">
 <h1>Trust your shell</h1>
-<p>This device connects to your shell privately, with the shell's own certificate. Install it once, then continue.</p>
-<p class="small">Check that this fingerprint matches the one your shell shows:</p>
+<p>Your shell uses its own certificate for private connections.</p>
+<p class="small">Install the certificate only if this fingerprint matches the one shown on your shell.</p>
 <p class="fp" id="fp">…</p>
 <div class="row">
 <a class="b" id="ios" download="webapps-shell.mobileconfig">Install on iPhone or iPad</a>
 <a class="b" id="crt" download="webapps-shell-root.crt">Install on Android or a computer</a>
 <a class="b go" id="next">Continue</a>
 </div>
-<p class="small" id="why">The certificate is valid for your shell's own addresses alone, and nothing else.</p>
+<p class="small" id="why">Remove the certificate from this device when you stop using this shell.</p>
 <script src="/pair.js"></script>
 </body></html>
