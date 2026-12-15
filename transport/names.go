@@ -1,4 +1,4 @@
-package capsule
+package transport
 
 // Names under a gateway's zone: each is random, and says nothing of what it
 // reaches. A host makes one for each thing it serves there (NewName): 26

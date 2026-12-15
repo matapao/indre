@@ -1,4 +1,4 @@
-package capsule
+package transport
 
 import (
 	"net/http"

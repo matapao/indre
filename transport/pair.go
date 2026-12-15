@@ -1,4 +1,4 @@
-package capsule
+package transport
 
 // The pairing page: what a device opens first from a pairing code's QR, before
 // it trusts its shell. The gateway serves it itself, under a name its own

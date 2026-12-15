@@ -8,7 +8,7 @@ Indre is the Go transport library used by [WebApps](https://github.com/matapao/w
 | `wire` | Framing and flow control for multiple streams on one connection |
 | `group` | Recipient selection and authenticated sender identity |
 | `mount` | Installation-scoped names, quotas and explicitly approved imports |
-| `capsule` | NATS streams, gateway routing, pairing and pinned control connections |
+| `transport` | NATS streams, gateway routing, pairing and pinned control connections |
 | `local` | An optional embedded NATS server for private, paired Wi-Fi and upstream leaf connections |
 
 Starting a local broker with only a host ID opens no network listeners. Wi-Fi and leaf connections require separate, explicit configuration.
@@ -24,5 +24,5 @@ GOOS=windows go vet ./...
 golangci-lint run
 go test -race -shuffle=on -count=1 ./...
 go mod tidy -diff
-node --test capsule/pair.test.mjs
+node --test transport/pair.test.mjs
 ```

@@ -1,4 +1,4 @@
-// Package local runs an optional in-process NATS broker for capsule streams.
+// Package local runs an optional in-process NATS broker for transport streams.
 // A zero network configuration opens no sockets and contacts no upstream.
 package local
 
@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/matapao/indre/capsule"
+	"github.com/matapao/indre/transport"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -45,7 +45,7 @@ type Leaf struct {
 }
 
 // Broker keeps the three listeners in disjoint accounts, even though they
-// use the same capsule subjects. No caller gets a transit NATS client.
+// use the same transport subjects. No caller gets a transit NATS client.
 type Broker struct {
 	host    string
 	server  *server.Server
@@ -61,7 +61,7 @@ func (b *Broker) WiFi() net.Listener  { return b.streams["wifi"] }
 func (b *Broker) Leaf() net.Listener  { return b.streams["leaf"] }
 
 func (b *Broker) Dial(ctx context.Context) (net.Conn, error) {
-	return capsule.Dial(ctx, b.dial, b.host, nil)
+	return transport.Dial(ctx, b.dial, b.host, nil)
 }
 
 // Close releases pending accepts, streams, clients and the embedded server.
@@ -83,8 +83,8 @@ func hasKey(c tls.Certificate) bool {
 }
 
 func options(c Config) (*server.Options, error) {
-	if !capsule.ValidHost(c.Host) {
-		return nil, errors.New("invalid capsule host")
+	if !transport.ValidHost(c.Host) {
+		return nil, errors.New("invalid transport host")
 	}
 	o := &server.Options{Host: "127.0.0.1", DontListen: true, NoSigs: true, NoLog: true, NoSystemAccount: true}
 	if w := c.WiFi; w != nil {
@@ -176,7 +176,7 @@ func start(c Config, o *server.Options) (*Broker, error) {
 			b.dial = nc
 			continue
 		}
-		ln, err := capsule.Listen(nc, c.Host)
+		ln, err := transport.Listen(nc, c.Host)
 		if err != nil {
 			_ = b.Close()
 			return nil, err

@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
-      - run: node --test capsule/pair.test.mjs
+      - run: node --test transport/pair.test.mjs
       - run: go test -race -shuffle=on -count=1 ./...
         if: runner.os != 'Windows' || runner.arch != 'ARM64' # the race detector has no windows/arm64 build
       - run: go test -shuffle=on -count=1 ./...

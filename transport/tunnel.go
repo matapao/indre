@@ -1,4 +1,4 @@
-// Package capsule carries a byte stream over NATS subjects, as a net.Conn on
+// Package transport carries a byte stream over NATS subjects, as a net.Conn on
 // both ends: a gateway opens a stream to a host, and the host takes it as a
 // connection of its listener (Listen). A stream is one of two kinds:
 //
@@ -15,7 +15,7 @@
 // name, then sends on tunnel.h.s.up, and hears on tunnel.h.s.down. An empty
 // message ends a direction. Peers can agree on sequence numbers and a bounded
 // window in the NATS headers. The stream's bytes are unchanged.
-package capsule
+package transport
 
 import (
 	"context"

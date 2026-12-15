@@ -1,4 +1,4 @@
-package capsule
+package transport
 
 // The control channel: what AI chats send to make and change apps (their
 // connector's sign-in and MCP) goes to a host apart from what devices send to

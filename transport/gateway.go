@@ -1,4 +1,4 @@
-package capsule
+package transport
 
 // The gateway reads the name in the TLS hello and follows its row in the
 // name table (routes.go). When it ends TLS, it sends the host the name too,

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matapao/indre/capsule"
+	"github.com/matapao/indre/transport"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -92,7 +92,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	c, err := b.Dial(ctx)
 	check(t, err)
 	exchange(t, b.Local(), c)
-	c, err = capsule.Dial(ctx, peer, host, nil)
+	c, err = transport.Dial(ctx, peer, host, nil)
 	check(t, err)
 	client := &tls.Config{RootCAs: roots, ServerName: name, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{device}}
 	exchange(t, b.Leaf(), tls.Client(c, client))
@@ -121,7 +121,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	if len(observed) != 0 {
 		t.Fatal("paired Wi-Fi device saw another account")
 	}
-	c, err = capsule.Dial(ctx, wifi, host, nil)
+	c, err = transport.Dial(ctx, wifi, host, nil)
 	check(t, err)
 	exchange(t, b.WiFi(), c)
 	if len(observed) == 0 {
@@ -129,7 +129,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	}
 
 	// Access to the hub alone does not authenticate a device at the host.
-	c, err = capsule.Dial(ctx, peer, host, nil)
+	c, err = transport.Dial(ctx, peer, host, nil)
 	check(t, err)
 	defer func() { _ = c.Close() }()
 	serverSide, err := b.Leaf().Accept()

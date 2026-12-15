@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/matapao/indre/capsule"
+	"github.com/matapao/indre/transport"
 	"github.com/nats-io/nats.go"
 )
 
@@ -158,7 +158,7 @@ func TestWiFi(t *testing.T) {
 	t.Cleanup(nc.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	c, err := capsule.Dial(ctx, nc, host, nil)
+	c, err := transport.Dial(ctx, nc, host, nil)
 	check(t, err)
 	exchange(t, b.WiFi(), c)
 	_, err = nc.SubscribeSync("tunnel." + host + ".open")
