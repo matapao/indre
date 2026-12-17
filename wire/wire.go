@@ -51,7 +51,8 @@ func valid(f port.Frame) bool {
 }
 
 func encode(id uint32, f port.Frame) []byte {
-	b := binary.AppendUvarint(nil, uint64(id))
+	b := make([]byte, 0, 2*binary.MaxVarintLen32+1+len(f.Bytes))
+	b = binary.AppendUvarint(b, uint64(id))
 	b = append(b, f.Flags)
 	b = binary.AppendUvarint(b, uint64(len(f.Bytes)))
 	return append(b, f.Bytes...)
@@ -79,10 +80,18 @@ func cost(f port.Frame) int {
 
 type stream struct {
 	id                            uint32
-	in, out                       []port.Frame
+	in                            []port.Frame
+	out                           []outFrame
 	received, queued, sent, grant int
 	readEnd, writeEnd             bool
 	preferData                    bool
+}
+
+// outFrame is a frame waiting to go, encoded once, as Next sends it.
+type outFrame struct {
+	msg   []byte
+	cost  int
+	flags byte
 }
 
 // Mux has one bounded input and output queue per preauthorized wire.
@@ -119,19 +128,19 @@ func (m *Mux) Send(id uint32, f port.Frame) error {
 	}
 	n := cost(f)
 	last := len(s.out) - 1
-	replace := last >= 0 && f.Flags == Droppable && s.out[last].Flags == Droppable
+	replace := last >= 0 && f.Flags == Droppable && s.out[last].flags == Droppable
 	if replace {
-		n -= cost(s.out[last])
+		n -= s.out[last].cost
 	}
 	if s.queued+n > Window {
 		return port.ErrFull
 	}
 	s.queued += n
-	f.Bytes = bytes.Clone(f.Bytes)
+	out := outFrame{msg: encode(id, f), cost: cost(f), flags: f.Flags} // the caller's bytes copied as they are encoded
 	if replace {
-		s.out[last] = f
+		s.out[last] = out
 	} else {
-		s.out = append(s.out, f)
+		s.out = append(s.out, out)
 	}
 	s.writeEnd = f.Flags == End || f.Flags == Error
 	return nil
@@ -163,9 +172,10 @@ func (m *Mux) Receive(b []byte) (uint32, error) {
 	return id, nil
 }
 
-func pop(q *[]port.Frame) port.Frame {
+func pop[T any](q *[]T) T {
 	f := (*q)[0]
-	(*q)[0] = port.Frame{}
+	var zero T
+	(*q)[0] = zero
 	*q = (*q)[1:]
 	return f
 }
@@ -187,7 +197,7 @@ func (m *Mux) Next() ([]byte, bool) {
 	for range m.order {
 		s := m.order[m.next]
 		m.next = (m.next + 1) % len(m.order)
-		ready := len(s.out) > 0 && s.sent+cost(s.out[0]) <= Window
+		ready := len(s.out) > 0 && s.sent+s.out[0].cost <= Window
 		if s.grant > 0 && (!s.preferData || !ready) {
 			f := port.Frame{Flags: credit, Bytes: binary.AppendUvarint(nil, uint64(s.grant))}
 			s.received -= s.grant
@@ -196,11 +206,11 @@ func (m *Mux) Next() ([]byte, bool) {
 			return encode(s.id, f), true
 		}
 		if ready {
-			f := pop(&s.out)
-			s.queued -= cost(f)
-			s.sent += cost(f)
+			out := pop(&s.out)
+			s.queued -= out.cost
+			s.sent += out.cost
 			s.preferData = false
-			return encode(s.id, f), true
+			return out.msg, true
 		}
 	}
 	return nil, false

@@ -14,7 +14,7 @@ import (
 // servers and a hub on this computer may use a loopback socket without TLS.
 func CheckHub(address string) error {
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(address, ",?#") {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || strings.ContainsAny(address, ",?#") {
 		return errors.New("give one hub address without credentials, path or query")
 	}
 	ip, _ := netip.ParseAddr(u.Hostname())

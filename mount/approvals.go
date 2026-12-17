@@ -1,5 +1,7 @@
 package mount
 
+import "slices"
+
 // Binding names one wire in its session. A local exact name may be exported.
 // An import gives the local alias in Name and the approved source in From
 // and Resource. The server resolves From to an installation before binding.
@@ -54,11 +56,8 @@ func (t *Table) revokeLocked(a Approval) {
 	delete(t.approved, a)
 	if dst := t.apps[a.To]; dst != nil {
 		for s := range dst.sessions {
-			for _, b := range s.names {
-				if b.From == a.From && b.Resource == a.Resource {
-					s.closeLocked(ErrDenied)
-					break
-				}
+			if slices.ContainsFunc(s.names, func(b binding) bool { return b.From == a.From && b.Resource == a.Resource }) {
+				s.closeLocked(ErrDenied)
 			}
 		}
 	}

@@ -239,7 +239,8 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 	t := s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if s.ownerLocked() == nil {
+	own := s.ownerLocked()
+	if own == nil {
 		return ErrClosed
 	}
 	if id == 0 || uint(id) > uint(len(s.names)) || len(frame.Bytes) > wire.Window || frame.Flags != wire.Data && frame.Flags != wire.Droppable {
@@ -255,11 +256,9 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 	}
 	targets := make([]target, 0, appWires)
 	copies := map[string]int{s.installation: 1}
-	for installation, app := range t.apps {
+	// hear adds the bindings of one app's sessions that hear the source.
+	hear := func(installation string, app *namespace) {
 		local := installation == s.installation
-		if !local && (!source.Export || !t.approved[Approval{s.installation, source.Name, installation}]) {
-			continue
-		}
 		for dst := range app.sessions {
 			var slot uint32
 			for _, b := range dst.names {
@@ -273,6 +272,14 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 				}
 				targets = append(targets, target{dst, slot})
 				copies[installation]++
+			}
+		}
+	}
+	hear(s.installation, own)
+	if source.Export { // and other apps, where the person approved it
+		for installation, app := range t.apps {
+			if installation != s.installation && t.approved[Approval{s.installation, source.Name, installation}] {
+				hear(installation, app)
 			}
 		}
 	}
@@ -297,14 +304,10 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 			}
 			continue
 		}
-		dropAfter := 0
-		if frame.Flags == wire.Droppable {
-			dropAfter = cap(dst.in) - 1
-		}
 		if dst.installation != copiedFor {
 			out.Bytes, copiedFor = bytes.Clone(frame.Bytes), dst.installation
 		}
-		if err := dst.in.Offer(Message{ID: to.id, Frame: out}, dropAfter); err != nil {
+		if err := dst.in.Offer(Message{ID: to.id, Frame: out}, frame.Flags == wire.Droppable); err != nil {
 			dst.closeLocked(err)
 		}
 	}

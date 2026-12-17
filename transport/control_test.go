@@ -132,12 +132,9 @@ func TestControlChannel(t *testing.T) {
 		b, err := io.ReadAll(res.Body)
 		return string(b), err
 	}
-	for _, c := range []struct {
-		h2   bool
-		want string
-	}{{false, "HTTP/1.1 "}, {true, "HTTP/2.0 "}} {
-		if body, err := post(control, c.h2); err != nil || body != c.want+name+" got Bearer secret-token deploy_app" {
-			t.Fatalf("the connector at the control edge (h2 %v): %q %v", c.h2, body, err)
+	for _, h2 := range []bool{false, true} { // HTTP/1.1 alone: a chat's connection serves its own name
+		if body, err := post(control, h2); err != nil || body != "HTTP/1.1 "+name+" got Bearer secret-token deploy_app" {
+			t.Fatalf("the connector at the control edge (h2 %v): %q %v", h2, body, err)
 		}
 	}
 	if n := dataStreams.Load(); n != 0 {

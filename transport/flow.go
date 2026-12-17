@@ -32,7 +32,21 @@ type window struct {
 // Each direction has independent sequence numbers starting at 1. An empty
 // sequenced message is FIN. Sequence zero resets a damaged stream.
 func (c *conn) publish(key string, num uint64, data []byte) error {
-	return c.nc.PublishMsg(&nats.Msg{Subject: c.out, Header: nats.Header{key: {strconv.FormatUint(num, 10)}}, Data: data})
+	return c.nc.PublishMsg(numbered(c.out, key, num, data))
+}
+
+func numbered(subject, key string, num uint64, data []byte) *nats.Msg {
+	return &nats.Msg{Subject: subject, Header: nats.Header{key: {strconv.FormatUint(num, 10)}}, Data: data}
+}
+
+// resetStream ends a stream at the peer that hears on subject: sequence zero,
+// which a peer without flow control reads as the end of what it is sent.
+func resetStream(nc *nats.Conn, subject string) {
+	if nc.HeadersSupported() {
+		_ = nc.PublishMsg(numbered(subject, seqHeader, 0, nil))
+	} else {
+		_ = nc.Publish(subject, nil)
+	}
 }
 
 func (c *conn) send(data []byte) error {
@@ -55,7 +69,7 @@ func (c *conn) accept(m *nats.Msg) error {
 			m.Header.Get(seqHeader) != strconv.FormatUint(f.received+1, 10) || len(m.Data) > chunk ||
 			len(m.Data) > 0 && f.received-f.read >= credits {
 			if m.Header.Get(seqHeader) != "0" {
-				_ = c.publish(seqHeader, 0, nil)
+				c.reset()
 			}
 			return io.ErrUnexpectedEOF
 		}

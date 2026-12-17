@@ -63,25 +63,27 @@ type conn struct {
 	closed                      bool
 }
 
-func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) *conn {
+// stream starts a stream's end on in, sending to out. It fails, unsubscribed
+// from in, while the client is away or in has no room for a window.
+func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) (*conn, error) {
 	c := &conn{nc: nc, out: out, in: in, buf: first, queue: make(chan []byte, credits),
 		reconnects: nc.Stats().Reconnects, status: nc.StatusChanged(nats.RECONNECTING, nats.DISCONNECTED, nats.CLOSED)}
 	c.changed = sync.NewCond(&c.mu)
 	if !c.connected() {
 		c.finish(net.ErrClosed)
-		return c
+		return nil, net.ErrClosed
 	}
 	if negotiated {
 		c.flow = &window{}
 		// One window of chunks, one of acknowledgments and the final close.
 		if err := in.SetPendingLimits(2*credits+1, (2*credits+1)*(chunk+256)); err != nil {
 			c.finish(err)
-			return c
+			return nil, err
 		}
 	}
 	go c.receive()
 	go c.watch()
-	return c
+	return c, nil
 }
 
 // Core NATS cannot replay data missed during a disconnect. A slow subscription
@@ -97,13 +99,17 @@ func (c *conn) watch() {
 }
 
 func (c *conn) interrupted() {
-	// If only this subscription dropped data, the opposite writer is still
-	// connected. Release it even when no further data or credit is coming.
-	if c.err == nil && c.flow != nil && c.connected() {
-		_ = c.publish(seqHeader, 0, nil)
+	if c.err == nil {
+		c.reset()
 	}
 	c.finish(net.ErrClosed)
 }
+
+// reset tells the peer the stream is over when it cannot end in order: the
+// peer's writer would wait for credit that never comes, and its reader for
+// data. While this end's client reconnects, the client keeps the message and
+// sends it once back; the peer's subscription is as it was.
+func (c *conn) reset() { resetStream(c.nc, c.out) }
 
 // finish runs under mu. Unsubscribing wakes the pump, and removing the status
 // listener wakes the watcher, even if no application goroutine is reading.
@@ -236,7 +242,7 @@ func (c *conn) write(p []byte) error {
 		}
 		switch {
 		case !c.connected():
-			c.finish(net.ErrClosed)
+			c.interrupted()
 			return net.ErrClosed
 		case expired(c.writeDeadline):
 			return os.ErrDeadlineExceeded
@@ -261,8 +267,12 @@ func (c *conn) Close() error {
 	if c.closed {
 		return nil
 	}
-	if c.writeError() == nil && c.connected() {
-		_ = c.send(nil)
+	if c.writeError() == nil {
+		if c.connected() {
+			_ = c.send(nil)
+		} else {
+			c.reset()
+		}
 	}
 	c.closed = true
 	c.finish(net.ErrClosed)
@@ -297,7 +307,7 @@ func Dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Co
 	if len(first) > 0 && first[0] == '/' {
 		return nil, errors.New("a stream's first bytes are a TLS record") // "/" begins a name
 	}
-	return dial(ctx, nc, host, first)
+	return dialOn(ctx, nc, dataChannel, host, first)
 }
 
 // DialName opens a stream to host for what a device sent inside a TLS the
@@ -306,7 +316,7 @@ func DialName(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, 
 	if !ValidName(name) {
 		return nil, errors.New("not a name")
 	}
-	return dial(ctx, nc, host, []byte("/"+name))
+	return dialOn(ctx, nc, dataChannel, host, []byte("/"+name))
 }
 
 // NameOf is the name a stream was opened for by DialName, "" for any other
@@ -316,10 +326,6 @@ func NameOf(c net.Conn) string {
 		return t.name
 	}
 	return ""
-}
-
-func dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Conn, error) {
-	return dialOn(ctx, nc, dataChannel, host, first)
 }
 
 // A fixed route may use a short alias instead of a gateway host ID.
@@ -340,19 +346,28 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	if err != nil {
 		return nil, err
 	}
-	request := &nats.Msg{Subject: channel + "." + host + ".open", Data: append([]byte(s), first...)}
+	open, _, _ := subjects(channel, host)
+	request := &nats.Msg{Subject: open, Data: append([]byte(s), first...)}
 	if nc.HeadersSupported() {
 		request.Header = offer()
 	}
 	res, err := nc.RequestMsgWithContext(ctx, request)
 	if err == nil && string(res.Data) != "ok" {
-		err = errors.New("host refused: " + string(res.Data))
+		_ = in.Unsubscribe()
+		return nil, errors.New("host refused: " + string(res.Data))
+	}
+	var c *conn
+	if err == nil {
+		c, err = stream(nc, prefix+".up", in, nil, offered(request) && offered(res))
 	}
 	if err != nil {
+		// The host may hold the stream, its answer late or this end away: end it there too. One that takes
+		// it later still waits for its own deadline.
+		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
 		return nil, err
 	}
-	return stream(nc, prefix+".up", in, nil, offered(request) && offered(res)), nil
+	return c, nil
 }
 
 // Listener is a host's end: each stream a gateway opens is a connection.
@@ -376,7 +391,8 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 		return nil, nats.ErrBadSubject
 	}
 	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn), done: make(chan struct{})}
-	sub, err := nc.Subscribe(channel+"."+host+".open", l.opened)
+	open, _, _ := subjects(channel, host)
+	sub, err := nc.Subscribe(open, l.opened)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +423,11 @@ func (l *Listener) opened(m *nats.Msg) {
 		}
 	}
 	negotiated := offered(m)
-	c := stream(l.nc, prefix+".down", in, first, negotiated)
+	c, err := stream(l.nc, prefix+".down", in, first, negotiated)
+	if err != nil {
+		_ = m.Respond([]byte("no stream"))
+		return
+	}
 	c.name = name
 	reply := &nats.Msg{Data: []byte("ok")}
 	if negotiated {
@@ -448,13 +468,5 @@ const streamLen = 22
 
 // validStream is a stream id as Dial makes them: a NUID, 22 of 0-9, A-Z, a-z.
 func validStream(s string) bool {
-	if len(s) != streamLen {
-		return false
-	}
-	for _, r := range s {
-		if (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
-			return false
-		}
-	}
-	return true
+	return len(s) == streamLen && strings.Trim(s, nameLetters+"ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 }

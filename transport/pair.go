@@ -5,11 +5,13 @@ package transport
 // certificate covers. The shell's root and the pairing link travel in the
 // address's fragment, which the browser never sends: the page shows the
 // root's fingerprint (the person checks it against the shell's), offers it to
-// install, and goes on to the pairing link, which is the shell's own TLS.
+// install, and goes on to the pairing link, which is the shell's own TLS. It
+// offers a root only as one that vouches for the shell the link goes to alone:
+// a critical name constraint to that host's names, and no IP address. Any
+// other would be trusted for every site, whatever a link that came with it.
 
 import (
 	"context"
-	"crypto/tls"
 	"embed"
 	"html/template"
 	"net"
@@ -24,30 +26,17 @@ var pairFiles embed.FS
 
 var pairPage = template.Must(template.ParseFS(pairFiles, "pair.html"))
 
-func servePair(ctx context.Context, c net.Conn, tc *tls.Config, zone string) {
-	pc := tc.Clone()
-	pc.NextProtos = []string{"http/1.1"}
-	s := tls.Server(c, pc)
-	hctx, cancel := context.WithTimeout(ctx, hello)
-	err := s.HandshakeContext(hctx)
-	cancel()
-	if err != nil {
-		return
-	}
-	l := &oneConn{c: s, done: make(chan struct{})}
+// servePair serves the page on c, the TLS the gateway ended for it.
+func servePair(ctx context.Context, c net.Conn, zone string) {
+	l := &oneConn{c: c, done: make(chan struct{})}
 	srv := &http.Server{Handler: pairHandler(zone), ReadHeaderTimeout: hello, IdleTimeout: time.Minute,
 		ConnState: func(_ net.Conn, st http.ConnState) {
 			if st == http.StateClosed || st == http.StateHijacked {
 				l.end()
 			}
 		}}
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-l.done:
-		}
-		_ = srv.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer stop()
 	_ = srv.Serve(l)
 }
 

@@ -123,8 +123,7 @@ func Start(c Config) (*Broker, error) {
 }
 
 func start(c Config, o *server.Options) (*Broker, error) {
-	p := "tunnel." + c.Host + "."
-	open, up, down := p+"open", p+"*.up", p+"*.down"
+	open, up, down := transport.DataSubjects(c.Host)
 	allow := func(subjects ...string) *server.SubjectPermission {
 		return &server.SubjectPermission{Allow: subjects}
 	}

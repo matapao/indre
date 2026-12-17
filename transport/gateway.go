@@ -2,7 +2,9 @@ package transport
 
 // The gateway reads the name in the TLS hello and follows its row in the
 // name table (routes.go). When it ends TLS, it sends the host the name too,
-// so the host can answer a request for another name over HTTP/2 with 421.
+// and speaks HTTP/1.1 alone: hosts' names share its certificate and its
+// address, so a browser would send its HTTP/2 requests for any of them on a
+// connection made for one, to that one's host, honest or not.
 //
 // It keeps nothing and logs nothing of a connection, not even its address.
 
@@ -14,6 +16,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,16 +25,11 @@ import (
 
 // ValidHost is a host's name: 8 to 32 of a-z and 0-9.
 func ValidHost(h string) bool {
-	if len(h) < 8 || len(h) > 32 {
-		return false
-	}
-	for _, r := range h {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
-			return false
-		}
-	}
-	return true
+	return len(h) >= 8 && len(h) <= 32 && strings.Trim(h, nameLetters) == ""
 }
+
+// edgeProtos is all TLS the gateway ends speaks (above).
+var edgeProtos = []string{"http/1.1"}
 
 // hello is how long a device has to say which name it wants.
 const hello = 10 * time.Second
@@ -75,18 +73,30 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 	table := conf.nameTable()
 	var tc *tls.Config
 	if conf.Cert != nil {
-		tc = &tls.Config{GetCertificate: conf.Cert, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
+		tc = &tls.Config{GetCertificate: conf.Cert, MinVersion: tls.VersionTLS12, NextProtos: edgeProtos}
 	}
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
+	var wait time.Duration
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			// One that failed (out of files, or aborted before it was taken) stops no other: try again, soon.
+			wait = min(max(2*wait, 5*time.Millisecond), time.Second)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(wait):
+			}
+			continue
 		}
+		wait = 0
 		go pass(ctx, c, nc, table, tc, conf.Zone)
 	}
 }
@@ -105,20 +115,19 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 	var t net.Conn
 	var err error
 	if r.kind != passTunnel {
-		in := replay{c, io.MultiReader(bytes.NewReader(read), c)}
-		if r.kind == endLocal {
-			servePair(ctx, in, tc, zone)
-			return
-		}
-		s := tls.Server(in, tc)
+		s := tls.Server(replay{c, io.MultiReader(bytes.NewReader(read), c)}, tc)
 		hctx, cancel := context.WithTimeout(ctx, hello)
 		err = s.HandshakeContext(hctx)
 		// The control edge gives both TLS handshakes one deadline.
 		if err == nil && r.kind == pinControl {
-			t, err = DialControl(hctx, nc, r.host, r.name, s.ConnectionState().NegotiatedProtocol)
+			t, err = DialControl(hctx, nc, r.host, r.name)
 		}
 		cancel()
 		if err != nil {
+			return
+		}
+		if r.kind == endLocal {
+			servePair(ctx, s, zone)
 			return
 		}
 		dev = s
@@ -141,15 +150,14 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 }
 
 func bridge(ctx context.Context, dev, t net.Conn, lifetime time.Duration) {
-	timer := time.NewTimer(lifetime)
-	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(ctx, lifetime)
+	defer cancel()
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(t, dev); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(dev, t); done <- struct{}{} }()
 	select {
 	case <-done: // either end closed: both go
-	case <-ctx.Done():
-	case <-timer.C:
+	case <-ctx.Done(): // the gateway stops, or the stream has lived its lifetime
 	}
 }
 
@@ -211,23 +219,15 @@ func CertFiles(certFile, keyFile string) func(*tls.ClientHelloInfo) (*tls.Certif
 		}
 		checked = time.Now()
 		fi, err := os.Stat(certFile)
-		if err != nil {
-			if cert != nil {
-				return cert, nil
+		if err == nil && (cert == nil || !fi.ModTime().Equal(mod)) {
+			var c tls.Certificate
+			if c, err = tls.LoadX509KeyPair(certFile, keyFile); err == nil {
+				cert, mod = &c, fi.ModTime()
 			}
+		}
+		if cert == nil {
 			return nil, err
 		}
-		if cert != nil && fi.ModTime().Equal(mod) {
-			return cert, nil
-		}
-		c, err := tls.LoadX509KeyPair(certFile, keyFile)
-		if err != nil {
-			if cert != nil {
-				return cert, nil // a renewal half written: the one before, until it is whole
-			}
-			return nil, err
-		}
-		cert, mod = &c, fi.ModTime()
-		return cert, nil
+		return cert, nil // or, while a renewal is half written, the one before, until it is whole
 	}
 }

@@ -61,7 +61,7 @@ func SealedHostOf(name, zone string) (string, bool) {
 		return "", false
 	}
 	r, host, ok := strings.Cut(rest, ".")
-	if !ok || len(r) != randLen || strings.Trim(r, randLetters) != "" || strings.Contains(host, ".") {
+	if !ok || len(r) != randLen || strings.Trim(r, randLetters) != "" {
 		return "", false
 	}
 	return host, ValidHost(host)

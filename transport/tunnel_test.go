@@ -23,6 +23,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nuid"
 )
 
 // hub is a NATS server on 127.0.0.1 for one test, and a client of it.
@@ -149,7 +150,7 @@ func TestHostToken(t *testing.T) {
 		if _, err := Listen(nil, host); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("Listen(%q): %v", host, err)
 		}
-		if _, err := DialControl(t.Context(), nil, host, "example.test", ""); !errors.Is(err, nats.ErrBadSubject) {
+		if _, err := DialControl(t.Context(), nil, host, "example.test"); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("DialControl(%q): %v", host, err)
 		}
 		if _, err := ListenControl(nil, host); !errors.Is(err, nats.ErrBadSubject) {
@@ -339,7 +340,10 @@ func TestConcurrentReadDeadlines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := stream(nc, "test.out", sub, nil, false)
+	c, err := stream(nc, "test.out", sub, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	read := func(errs chan<- error) { _, err := c.Read(make([]byte, 1)); errs <- err }
 	check := func(errs <-chan error, want error) {
 		t.Helper()
@@ -502,8 +506,14 @@ func TestReconnectEndsStream(t *testing.T) {
 				t.Fatal(err)
 			}
 			if lost == "chunk" {
-				if _, err := send.Write([]byte("C")); err != nil {
+				// The end that kept its connection is told the stream is over, and waits for nothing.
+				deadline, _ := ctx.Deadline()
+				if err := send.SetReadDeadline(deadline); err != nil {
 					t.Fatal(err)
+				}
+				var b [1]byte
+				if _, err := send.Read(b[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Errorf("the other end of a lost stream read %q: %v", b, err)
 				}
 			}
 			var b [1]byte
@@ -540,7 +550,10 @@ func TestSlowSubscriptionEndsStream(t *testing.T) {
 		t.Fatalf("expected one dropped message, got %d, %v", n, err)
 	}
 	// Start the receive pump only after the subscription has a known gap.
-	c := stream(nc, "test.out", sub, nil, false)
+	c, err := stream(nc, "test.out", sub, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() { _ = c.Close() }()
 	for range 2 {
 		if n, err := c.Read(make([]byte, 8)); n != 0 || !errors.Is(err, net.ErrClosed) {
@@ -567,5 +580,112 @@ func TestCancelGatewayHello(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("gateway still waiting for a TLS hello after cancellation")
+	}
+}
+
+// awayDialer connects once; then the hub is away, until the test ends.
+type awayDialer struct {
+	attempts atomic.Int32
+	away     chan struct{}
+}
+
+func (d *awayDialer) Dial(network, address string) (net.Conn, error) {
+	switch d.attempts.Add(1) {
+	case 1:
+		return (&net.Dialer{}).Dial(network, address)
+	case 2:
+		close(d.away)
+	}
+	return nil, errors.New("the hub is away")
+}
+
+// An open a host takes while its client is away, its stream dead from the
+// start, is refused: the gateway never bridges a device to it.
+func TestOpenWhileAwayIsRefused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	newConn := hub(t)
+	gw := newConn()
+	d := &awayDialer{away: make(chan struct{})}
+	host, err := ConnectHub(gw.ConnectedUrl(), nats.SetCustomDialer(d), nats.ReconnectWait(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	ln, err := listenOn(host, dataChannel, "testhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	// An open as it waited in the host's subscription when its client went away.
+	probe, err := gw.SubscribeSync("probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers, err := gw.SubscribeSync("answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.PublishMsg(&nats.Msg{Subject: "probe", Reply: "answer", Header: offer(), Data: []byte(nuid.Next() + "/" + NewName("testhost", "zone.test"))}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := probe.NextMsgWithContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ForceReconnect(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-d.away:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go ln.opened(m)
+	answer, err := answers.NextMsgWithContext(ctx)
+	if err != nil || string(answer.Data) != "no stream" {
+		t.Fatalf("answered %v, %v", answer, err)
+	}
+}
+
+// A gateway that gives up on an open ends the stream at the host, which may
+// have taken it with its answer late.
+func TestAbandonedOpenEndsAtTheHost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	newConn := hub(t)
+	gw, host := newConn(), newConn()
+	opens, err := host.SubscribeSync(dataChannel + ".testhost.open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	dctx, giveUp := context.WithCancel(ctx)
+	dialed := make(chan error, 1)
+	go func() {
+		_, err := Dial(dctx, gw, "testhost", nil)
+		dialed <- err
+	}()
+	open, err := opens.NextMsgWithContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The host takes the stream, and has yet to answer when the gateway gives up.
+	up, err := host.SubscribeSync(dataChannel + ".testhost." + string(open.Data[:streamLen]) + ".up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	giveUp()
+	if err := <-dialed; err == nil {
+		t.Fatal("dialed")
+	}
+	m, err := up.NextMsgWithContext(ctx)
+	if err != nil || len(m.Data) != 0 || m.Header.Get(seqHeader) != "0" {
+		t.Fatalf("the host heard %v, %v", m, err)
 	}
 }

@@ -1,7 +1,11 @@
 package transport
 
 import (
+	"context"
+	"errors"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -89,5 +93,48 @@ func TestGatewayRoutePrecedence(t *testing.T) {
 				t.Fatalf("got %+v, want (%q, %q)", got, tc.want, tc.host)
 			}
 		})
+	}
+}
+
+// flakyListener fails its first accept as a listener out of files does, then
+// tells each later accept and waits for its close.
+type flakyListener struct {
+	net.Listener
+	failed  bool
+	accepts chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	if !l.failed {
+		l.failed = true
+		return nil, &net.OpError{Op: "accept", Net: "tcp", Err: errors.New("too many open files")}
+	}
+	l.accepts <- struct{}{}
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *flakyListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+// One failed accept stops no other device's.
+func TestGatewayAcceptsAfterAFailure(t *testing.T) {
+	ln := &flakyListener{accepts: make(chan struct{}), closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- Gateway(ctx, ln, nil, GatewayConf{}) }()
+	select {
+	case <-ln.accepts:
+	case err := <-ended:
+		t.Fatalf("the gateway stopped at a failed accept: %v", err)
+	}
+	cancel()
+	if err := <-ended; err != nil {
+		t.Fatalf("stopped: %v", err)
 	}
 }

@@ -137,7 +137,8 @@ func TestGatewayZone(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	if len(got) != 2 || got[0] != (seen{name, name, "HTTP/1.1", ""}) || got[1] != (seen{name, name, "HTTP/2.0", ""}) {
+	// A browser asking for HTTP/2 gets HTTP/1.1, which it never shares between names.
+	if want := (seen{name, name, "HTTP/1.1", ""}); len(got) != 2 || got[0] != want || got[1] != want {
 		t.Errorf("the host saw %+v", got)
 	}
 	mu.Unlock()

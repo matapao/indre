@@ -58,21 +58,18 @@ func PinMatches(name string, cert *x509.Certificate) bool {
 // DialControl opens a stream on the control channel to host, for name (a
 // connector's, under the gateway's connector zone) whose public TLS the
 // gateway ended, and starts TLS 1.3 over it, pinned to name: it returns once
-// the host has shown it holds the key name was made from. alpn is what the
-// chat and the gateway agreed on ("" for HTTP/1.1), which the host must take.
-func DialControl(ctx context.Context, nc *nats.Conn, host, name, alpn string) (net.Conn, error) {
+// the host has shown it holds the key name was made from, and takes the
+// protocol the chat and the gateway speak, which passes it unread.
+func DialControl(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, error) {
 	if !ValidName(name) {
 		return nil, errors.New("not a name")
-	}
-	if alpn == "" {
-		alpn = "http/1.1"
 	}
 	t, err := dialOn(ctx, nc, controlChannel, host, []byte("/"+name))
 	if err != nil {
 		return nil, err
 	}
 	c := tls.Client(t, &tls.Config{
-		ServerName: name, MinVersion: tls.VersionTLS13, NextProtos: []string{alpn},
+		ServerName: name, MinVersion: tls.VersionTLS13, NextProtos: edgeProtos,
 		// The host's certificate is checked by its key alone, against the name,
 		// below: no CA has a say, its dates neither (the name is the pin).
 		InsecureSkipVerify: true, //nolint:gosec // verified in VerifyConnection, by the pin
@@ -80,8 +77,8 @@ func DialControl(ctx context.Context, nc *nats.Conn, host, name, alpn string) (n
 			if len(cs.PeerCertificates) == 0 || !PinMatches(name, cs.PeerCertificates[0]) {
 				return errors.New("the host's key isn't the one its name was made from")
 			}
-			if cs.NegotiatedProtocol != alpn {
-				return errors.New("the host didn't take " + alpn)
+			if cs.NegotiatedProtocol != edgeProtos[0] {
+				return errors.New("the host didn't take " + edgeProtos[0])
 			}
 			return nil
 		},
@@ -102,7 +99,12 @@ func ListenControl(nc *nats.Conn, host string) (*Listener, error) {
 
 // ControlSubjects are what a host must be allowed at the hub to take control
 // streams: to subscribe to the first two, to publish to the third.
-func ControlSubjects(host string) (open, up, down string) {
-	p := controlChannel + "." + host + "."
+func ControlSubjects(host string) (open, up, down string) { return subjects(controlChannel, host) }
+
+// DataSubjects are the same for the streams of devices' names (Listen).
+func DataSubjects(host string) (open, up, down string) { return subjects(dataChannel, host) }
+
+func subjects(channel, host string) (open, up, down string) {
+	p := channel + "." + host + "."
 	return p + "open", p + "*.up", p + "*.down"
 }

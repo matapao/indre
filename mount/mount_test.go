@@ -166,6 +166,25 @@ func TestSlowReader(t *testing.T) {
 	}
 }
 
+// Optional frames leave room for reliable ones: a reader briefly behind on
+// frequent optional frames keeps its session and the frame that must arrive.
+func TestOptionalFramesLeaveRoom(t *testing.T) {
+	var table Table
+	publisher := open(t, &table, "app", "x")
+	reader := open(t, &table, "app", "x")
+	for range cap(reader.In()) {
+		if err := publisher.Publish(1, port.Frame{Flags: wire.Droppable}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publisher.Publish(1, port.Frame{Bytes: []byte("kept")}); err != nil {
+		t.Fatal(err)
+	}
+	if reader.Err() != nil || len(reader.In()) == cap(reader.In()) {
+		t.Fatalf("optional frames filled the reader: %v", reader.Err())
+	}
+}
+
 func TestAdmissionLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
