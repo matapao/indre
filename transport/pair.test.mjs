@@ -90,6 +90,10 @@ test("only a root that vouches for the link's own shell alone is offered", async
     ["part of IPv4 left open", certificate(limits({ excluded: [Buffer.from([10, 0, 0, 0, 255, 0, 0, 0]), v6] }))],
     ["a name excluded beside the addresses", certificate(limits({ excluded: [v4, v6, Buffer.from("x")] }))],
     ["limits twice", certificate(limits(), limits({ permitted: ["bank.example"] }))],
+    ["empty certificate", seq().toString("base64url")],
+    ["empty extension", certificate(seq())],
+    ["empty extension beside limits", certificate(seq(), limits())],
+    ["duplicate limits", certificate(limits(), limits())],
     ["cut short", real.subarray(0, real.length - 9).toString("base64url")],
     ["something after it", Buffer.concat([real, Buffer.from([0x30, 0])]).toString("base64url")],
   ]) {

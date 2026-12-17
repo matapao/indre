@@ -50,27 +50,29 @@
   // address of either family (as the shell makes it). Any other certificate
   // would be trusted for every site, so it is never offered.
   function ownRoot(d, scope) {
-    var cert = element(d, 0, d.length), parts = cert && cert.tag === 0x30 && cert.end === d.length && inside(d, cert);
-    var tbs = parts && parts[0].tag === 0x30 && inside(d, parts[0]), last = tbs && tbs[tbs.length - 1];
-    var exts = last && last.tag === 0xa3 && inside(d, last, [0x30]), found = 0, ok = false;
+    var cert = element(d, 0, d.length), parts = cert && cert.tag === 0x30 && cert.end === d.length && inside(d, cert, [0x30, 0x30, 0x03]);
+    var tbs = parts && inside(d, parts[0]), last = tbs && tbs[tbs.length - 1];
+    var exts = last && last.tag === 0xa3 && inside(d, last, [0x30]), found = false;
     if (!exts || !(exts = inside(d, exts[0]))) return false;
-    exts.forEach(function (x) {
-      var f = inside(d, x);
-      if (!f || f[0].tag !== 0x06 || !same(d, f[0], [0x55, 0x1d, 0x1e])) return; // 2.5.29.30, name constraints
-      found++;
+    for (var x of exts) {
+      var f = x.tag === 0x30 && inside(d, x);
+      if (!f || f.length < 2 || f[0].tag !== 0x06) return false;
+      if (!same(d, f[0], [0x55, 0x1d, 0x1e])) continue; // 2.5.29.30, name constraints
+      if (found) return false;
+      found = true;
       var c = f.length === 3 && f[1].tag === 0x01 && same(d, f[1], [0xff]) && f[2].tag === 0x04 && inside(d, f[2], [0x30]);
       var nc = c && inside(d, c[0], [0xa0, 0xa1]), permitted = nc && inside(d, nc[0], [0x30]);
       var dns = permitted && inside(d, permitted[0], [0x82]), excluded = nc && inside(d, nc[1]);
       if (!dns || String.fromCharCode.apply(null, d.subarray(dns[0].start, dns[0].end)).toLowerCase() !== scope ||
-          !excluded || excluded.length !== 2) return;
+          !excluded || excluded.length !== 2) return false;
       var families = excluded.map(function (e) {
         var ip = inside(d, e, [0x87]);
         for (var i = ip ? ip[0].start : 0; ip && i < ip[0].end; i++) if (d[i]) return 0;
         return ip ? ip[0].end - ip[0].start : 0;
       });
-      ok = families.indexOf(8) !== -1 && families.indexOf(32) !== -1; // 0.0.0.0/0 and ::/0
-    });
-    return found === 1 && ok;
+      if (families.indexOf(8) === -1 || families.indexOf(32) === -1) return false; // 0.0.0.0/0 and ::/0
+    }
+    return found;
   }
   var der;
   try { der = r.length <= 8192 && /^[a-zA-Z0-9_-]+={0,2}$/.test(r) && bytes(r); } catch (e) { der = null; }
