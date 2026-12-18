@@ -571,7 +571,7 @@ func TestCancelGatewayHello(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { pass(ctx, dev, nil, nil, nil, ""); close(done) }()
+	go func() { pass(ctx, dev, nil, nil, nil, GatewayConf{}); close(done) }()
 	if _, err := peer.Write([]byte{22}); err != nil {
 		t.Fatal(err)
 	}

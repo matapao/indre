@@ -42,6 +42,11 @@ func pinnedCert(t *testing.T, host string) (string, *tls.Certificate) {
 // HTTP/1.1 and HTTP/2 alike: the hub reads nothing of it, a host with any other
 // key is refused, and the data channel neither gets it nor can carry it.
 func TestControlChannel(t *testing.T) {
+	t.Run("pinned", func(t *testing.T) { testControlChannel(t, false) })
+	t.Run("mutual", func(t *testing.T) { testControlChannel(t, true) })
+}
+
+func testControlChannel(t *testing.T, mutual bool) {
 	connect := hub(t)
 	host, gwc, tap := connect(), connect(), connect()
 	const h = "h4h4h4h4"
@@ -82,6 +87,18 @@ func TestControlChannel(t *testing.T) {
 			defer mu.Unlock()
 			return answer, nil
 		}}
+	gateway := GatewayConf{Control: true, ConnZone: "c.zone.test"}
+	if mutual {
+		_, client := pinnedCert(t, h)
+		leaf, err := x509.ParseCertificate(client.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc.ClientAuth = tls.RequireAndVerifyClientCert
+		tc.ClientCAs = x509.NewCertPool()
+		tc.ClientCAs.AddCert(leaf)
+		gateway.ClientCertificate = client
+	}
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
@@ -110,7 +127,7 @@ func TestControlChannel(t *testing.T) {
 		go func() { _ = Gateway(ctx, l, gwc, conf) }()
 		return l.Addr().String()
 	}
-	control := edge(GatewayConf{Control: true, ConnZone: "c.zone.test"})
+	control := edge(gateway)
 	dataEdge := edge(GatewayConf{Zone: "d.zone.test", ConnZone: "c.zone.test"}) // misconfigured to the control zone
 
 	post := func(at string, h2 bool) (string, error) {
@@ -135,6 +152,14 @@ func TestControlChannel(t *testing.T) {
 	for _, h2 := range []bool{false, true} { // HTTP/1.1 alone: a chat's connection serves its own name
 		if body, err := post(control, h2); err != nil || body != "HTTP/1.1 "+name+" got Bearer secret-token deploy_app" {
 			t.Fatalf("the connector at the control edge (h2 %v): %q %v", h2, body, err)
+		}
+	}
+	if mutual {
+		for _, cert := range []*tls.Certificate{nil, other} {
+			gateway.ClientCertificate = cert
+			if _, err := post(edge(gateway), false); err == nil {
+				t.Fatal("an unauthenticated gateway reached the host")
+			}
 		}
 	}
 	if n := dataStreams.Load(); n != 0 {

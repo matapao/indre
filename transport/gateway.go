@@ -50,18 +50,15 @@ type GatewayConf struct {
 	// Zone: random names under it. A sealed one (<random>.<host>.zone) passes
 	// through unread to end at its host; an old one-label one ends here.
 	Zone string
-	// ConnZone: where AI chats' connectors are named, one label under it,
-	// their TLS ended here like an old random name's: a chat in a browser
-	// reaches its connector from its provider's servers, which trust public
-	// roots alone. With a sealed Zone, its parent, which the public wildcard
-	// covers; never the sealed zone itself, which no public CA may issue for.
+	// ConnZone names endpoints one label under a public TLS wildcard.
+	// Legacy gateways serve them on the data channel.
 	ConnZone string
-	// Control: this gateway is the control edge: it serves AI chats'
-	// connectors alone, the names one label under ConnZone, each on the hub's
-	// control channel in TLS pinned to its name (DialControl), and no device's
-	// name (Routes, Edge, Zone and Pair are not for it). Its NATS user need be
-	// allowed the control channel alone, and a data edge's need not be.
+	// Control serves ConnZone alone on pinned streams. No data channel
+	// permission is required. Routes, Edge, Zone and Pair are ignored.
 	Control bool
+	// ClientCertificate authenticates this gateway to hosts on pinned
+	// streams. Never present it on the public listener.
+	ClientCertificate *tls.Certificate
 	// Cert is the zone's certificate (one for *.zone), as the device's hello
 	// asks for it.
 	Cert func(*tls.ClientHelloInfo) (*tls.Certificate, error)
@@ -97,13 +94,13 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 			continue
 		}
 		wait = 0
-		go pass(ctx, c, nc, table, tc, conf.Zone)
+		go pass(ctx, c, nc, table, tc, conf)
 	}
 }
 
 // pass reads the device's TLS hello for its name, opens a stream to the host,
 // and copies both ways until either end closes.
-func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *tls.Config, zone string) {
+func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *tls.Config, conf GatewayConf) {
 	defer func() { _ = c.Close() }()
 	_ = c.SetReadDeadline(time.Now().Add(hello))
 	name, read := serverName(ctx, c)
@@ -120,14 +117,14 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 		err = s.HandshakeContext(hctx)
 		// The control edge gives both TLS handshakes one deadline.
 		if err == nil && r.kind == pinControl {
-			t, err = DialControl(hctx, nc, r.host, r.name)
+			t, err = dialControl(hctx, nc, r.host, r.name, conf.ClientCertificate)
 		}
 		cancel()
 		if err != nil {
 			return
 		}
 		if r.kind == endLocal {
-			servePair(ctx, s, zone)
+			servePair(ctx, s, conf.Zone)
 			return
 		}
 		dev = s

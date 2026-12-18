@@ -1,20 +1,12 @@
 package transport
 
-// The control channel: what AI chats send to make and change apps (their
-// connector's sign-in and MCP) goes to a host apart from what devices send to
-// its apps. Streams on it are subjects of their own at the hub
-// (control.<host>.…, beside tunnel.<host>.…), so the hub's permissions keep
-// them apart: a gateway allowed the one can't open the other, and a host
-// serves its connector on control streams alone.
+// A pinned stream carries public OAuth and MCP, and can also carry an
+// independently encrypted device channel. One host subscription receives
+// stream opens. Legacy profiles also subscribe to the tunnel family.
 //
-// A chat reaches its connector from its provider's servers, which trust public
-// roots alone, so the gateway ends that TLS with its public certificate. What
-// it then sends on goes in a second TLS, from the gateway to the host, pinned
-// to the connector's own name: the name's random part is the hash of the key
-// the host answers with (PinnedName), as a WebRTC peer is pinned by the
-// fingerprint it signalled (RFC 8122) or an onion service by its address. No
-// CA, nothing added anywhere: the hub, and anyone else between, sees nothing
-// of it and can't stand in for the host.
+// The gateway ends public TLS and establishes TLS 1.3 to the host. The
+// hostname commits to the host's public key. Optionally, the host can also
+// require a gateway certificate pinned independently of the hub.
 
 import (
 	"context"
@@ -61,6 +53,10 @@ func PinMatches(name string, cert *x509.Certificate) bool {
 // the host has shown it holds the key name was made from, and takes the
 // protocol the chat and the gateway speak, which passes it unread.
 func DialControl(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, error) {
+	return dialControl(ctx, nc, host, name, nil)
+}
+
+func dialControl(ctx context.Context, nc *nats.Conn, host, name string, client *tls.Certificate) (net.Conn, error) {
 	if !ValidName(name) {
 		return nil, errors.New("not a name")
 	}
@@ -68,7 +64,7 @@ func DialControl(ctx context.Context, nc *nats.Conn, host, name string) (net.Con
 	if err != nil {
 		return nil, err
 	}
-	c := tls.Client(t, &tls.Config{
+	cfg := &tls.Config{
 		ServerName: name, MinVersion: tls.VersionTLS13, NextProtos: edgeProtos,
 		// The host's certificate is checked by its key alone, against the name,
 		// below: no CA has a say, its dates neither (the name is the pin).
@@ -82,7 +78,11 @@ func DialControl(ctx context.Context, nc *nats.Conn, host, name string) (net.Con
 			}
 			return nil
 		},
-	})
+	}
+	if client != nil {
+		cfg.Certificates = []tls.Certificate{*client}
+	}
+	c := tls.Client(t, cfg)
 	if err := c.HandshakeContext(ctx); err != nil {
 		_ = t.Close()
 		return nil, err
