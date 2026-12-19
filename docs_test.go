@@ -17,7 +17,7 @@ var (
 )
 
 // Each part has one description (D3, S7), whose links lead somewhere and
-// whose proofs exist (D6). Only the root has rules for agents.
+// whose proofs exist (D6). Only the root has rules for agent runtimes.
 func TestDescriptions(t *testing.T) {
 	repo := os.DirFS(".")
 	there := func(file string) bool {

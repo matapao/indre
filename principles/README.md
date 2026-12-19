@@ -10,14 +10,14 @@ Each principle has three parts: **rule**, **why** (the earlier idea, today's for
 
 Anything is reached through semantic names, and the names do the connecting. The name is the only primitive; everything else is built from names.
 
-- **A name is as abstract as an identifier can be.** It is made of words, such as a path or a subject, and it names a meaning, not a thing. What it renders to may be a device, a program, a page, a person at a screen, an agent, a graph of other names, or nothing yet. The core knows no kinds of things: device, app, room and screen are vocabularies built from names (S11).
+- **A name is as abstract as an identifier can be.** It is made of words, such as a path or a subject, and it names a meaning, not a thing. What it renders to may be a person at a screen, a system such as a device, a program, a page or an agent runtime, a graph of other names, or nothing yet. The core knows no kinds of things: device, app, room and screen are vocabularies built from names (S11).
 - **Names are words in a graph.** Every action and every piece of state has a name, such as `home.kitchen.light.set`. The names are nodes in a directed acyclic graph. Composing names along the graph builds a longer sentence, and a full sentence is an address: sending to it carries the action out. A node can sit under more than one parent, so the same light can be reached by its place and by its kind.
 - **The name is the contract.** The identifier of an action and its typed contract are the same thing, as with a JSON-RPC method: the name says what is done, and the contract under that name gives the types of its input and output. Whoever knows the name knows the contract.
 - **A name means what carries it out makes of it.** As with a word, the meaning is rendered where the name is carried out, within its contract and the description published with it. `light.set` can render to a relay, a bulb's own interface or a lamp drawn on a screen. The same word means its own thing in each world (S12).
 - **A name can stand for more names.** It can span out to many that carry it out, to names mounted under it from elsewhere, or to a graph composed behind it. Whoever calls it still sees one name.
-- **Whatever joins a world joins it the same way.** A phone, a Pi, a page, a service, a program, an agent or a person at an interface adds the names it carries out and subscribes to the names it uses. The names make no difference between them: a person and an agent call, compose and carry out a name alike. Reach comes from grants, never from what kind of thing holds them.
+- **Whatever joins a world joins it the same way.** A person at an interface and any system, whether a phone, a Pi, a page, a service, a program or an agent runtime, add the names they carry out and subscribe to the names they use. The names make no difference between them: a person and a system call, compose and carry out a name alike. Reach comes from grants, never from what kind of thing holds them.
 - **Names are the glue between ends.** A name hides which ends carry it out: none, one or many. Request and reply, fan-out, work queues and "no responders" are all built on plain publish and subscribe.
-- **Pure publish/subscribe, on any carrier.** The names don't depend on what carries them. NATS is one carrier; a wire over WebSocket, loopback and in-process channels are others. Whatever speaks HTTP, MCP or JSON-RPC is bridged in: an HTTP path, an MCP tool and a JSON-RPC method all map to the same name and the same contract.
+- **Pure publish/subscribe, on any carrier.** The names don't depend on what carries them. NATS is one carrier; a wire over WebSocket, loopback and in-process channels are others. Whatever speaks HTTP, MCP or JSON-RPC is bridged in: an HTTP path, an MCP tool and a JSON-RPC method all map to the same name and the same contract. None of them needs AI, MCP included: it describes and calls names for any system.
 - **Your own graphs are names too.** Anyone can compose a directed acyclic graph of actions, graphs of graphs included, and publish it under a name with its own contract. A caller can't tell a graph from a single action. These are two different graphs. The graph of names is the address space, and the core keeps it. A graph of actions is composed from addresses, on top of the core, and is carried out by whatever carries out its name.
 - **One fault model, whatever the placement.** A call between two parts of one program on one CPU is designed for the same failures as a call across the world: a missed deadline, a cancellation, no responders, a duplicate, a lost message. Nothing assumes the local case can't fail, so nothing changes when a link appears.
 
@@ -89,7 +89,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 | Browser support tables; minimum OS versions per Go release | **A declared floor:** Baseline's "widely available" | The device floor every layer is built to |
 | Go's `golang.org/x` incubation before the standard library | **Incubate, then promise** | Code earns its way into indre's stable surface |
 | The end-to-end argument (1984) | **Trust and reliability at the ends;** relays are dumb pipes | indre's sealed roads; apps choose reliable or droppable messages |
-| Saltzer and Schroeder (1975): least privilege, complete mediation, fail-safe defaults, psychological acceptability | **Mediate access instead of forbidding it,** so protection doesn't break the work | indre's hook; ytre's agent modes |
+| Saltzer and Schroeder (1975): least privilege, complete mediation, fail-safe defaults, psychological acceptability | **Mediate access instead of forbidding it,** so protection doesn't break the work | indre's hook; ytre's modes for agent runtimes |
 | Human confirmation (`factotum` prompts; Bluetooth numeric comparison) | **A person stays in the loop:** MCP's MRTR, consent screens | ytre's pairing approval, outbox and inbox |
 | Principle of least power | **Declarative data over code** | Contracts as data under each name |
 | Zero trust (BeyondCorp, 2014) | **Trust follows credentials, not network position** | indre's listeners; ytre's pairing |
@@ -148,7 +148,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 - indre changes whenever Claude Code, Codex or MCP releases (that should change one driver at most);
 - ytre calls a driver directly, bypassing the hook.
 
-**L8. Each layer of the design has one owner in the code.** Roads, worlds, drivers and the hook, mounts, wires and channels are indre's parts. Apps, agents, devices, the rooms client API and the interface are ytre's parts. No package holds the work of several of them.
+**L8. Each layer of the design has one owner in the code.** Roads, worlds, drivers and the hook, mounts, wires and channels are indre's parts. Apps, agent runtimes, devices, the rooms client API and the interface are ytre's parts. No package holds the work of several of them.
 - *Why:* Unix's "do one thing well"; Plan 9's file servers each served one namespace; Simon's near-decomposable hierarchies, where parts interact weakly and can be understood alone.
 - *Learning:* a package that holds several layers hides their coupling, and its docs can't be written without describing its neighbours' insides (D3). Moving mechanism into indre is also how the shell stays split.
 
@@ -173,9 +173,9 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 |---|---|---|
 | **Enforced** | indre, and ytre's own code | The hook, mounts, credentials, roads, bounds; ytre's tool sets, app scoping, tokens |
 | **Requested** | Another product, at ytre's request | Settings asking Claude Code and Codex to scope or drop their own tools, sandbox their writes and keep their network off |
-| **Not covered** | Nobody, unless the OS separates processes | What an agent's own tools can do that its provider neither asks about nor blocks, such as a read the provider doesn't confine, or anything the person's own agent settings pre-approve |
+| **Not covered** | Nobody, unless the OS separates processes | What an agent runtime's own tools can do that its provider neither asks about nor blocks, such as a read the provider doesn't confine, or anything the person's own settings for it pre-approve |
 
-- *Check what you request:* compare what an agent reports at start-up with what was asked, and record both (Y10).
+- *Check what you request:* compare what an agent runtime reports at start-up with what was asked, and record both (Y10).
 
 **S3. Hide the address, never the failure.**
 - *Why:* Waldo et al. (1994): networks fail in ways local calls don't.
@@ -231,9 +231,10 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
   - The Semantic Web hoped for one shared ontology, which never came. Shared vocabularies such as schema.org took hold one at a time.
 - *Learning:* a kind built into the core can't be changed by those who use it, while a vocabulary can be replaced by them.
 - *How:*
-  - indre's packages define no device, app, person or agent types, and its approvals link installations.
+  - indre's packages define no types for a device, an app, a person or an agent runtime, and its approvals link installations.
   - ytre's kinds, its apps, rooms, devices, chats and actions, are its vocabulary on the names, versioned like any contract (S4).
-  - Nothing in a name or its contract says what kind of thing calls it or carries it out. A person at an interface, an agent, a program and a graph call a name the same way, and reach comes only from grants (I9, Y2).
+  - Nothing in a name or its contract says what kind of thing calls it or carries it out. A person at an interface, a graph and any system call a name the same way, and reach comes only from grants (I9, Y2).
+  - The design tells a person from a system in one place: writes and sends made on a person's authority wait for that person (Y3). An agent is one type of system, and a rule that holds for every system is never written for agents alone.
 
 **S12. A name means what carries it out makes of it, within its contract and its description.**
 - *Why:*
@@ -260,7 +261,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 **D2. Free text, at the level that fits.** No required format, template, front matter or headings.
 - *Earlier:* Plan 9's papers and Unix man pages were prose for people; RFCs are prose.
-- *Today:* `AGENTS.md` is plain Markdown with no schema, and the major coding agents read it.
+- *Today:* `AGENTS.md` is plain Markdown with no schema, and the major agent runtimes for code read it.
 - *Learning:* templates produce volume. A comparison of Kiro, Spec Kit and Tessl found a small bug turned into four user stories with sixteen acceptance criteria. Prose at the right level is cheaper to keep true.
 
 **D3. The docs follow the code's hierarchy, and are read from the top down as far as needed.**
@@ -327,7 +328,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 **D11. Say what the code can't say for itself:** intent, promises, boundaries, reasons and the bigger picture. Don't retell the code.
 - *Why:* Knuth wrote for people first; Parnas documented decisions, not statements.
-- *Learning:* in one study, files that only describe a repository added cost without improving agents' results, while non-obvious practices helped (Gloaguen et al., 2026). For people, the overview is often the most valuable part. What doesn't help either reader is a retelling of what the code already shows.
+- *Learning:* in one study, files that only describe a repository added cost without improving agent runtimes' results, while non-obvious practices helped (Gloaguen et al., 2026). For people, the overview is often the most valuable part. What doesn't help either reader is a retelling of what the code already shows.
 
 **D12. Keep how-to separate from what-is.** Procedures, such as how to check a folder against its docs or how to derive checks from a promise, are kept apart from the description of the system.
 - *Earlier:* Diátaxis separates reference, explanation and how-to.
@@ -337,7 +338,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 - **The carrier.** Each folder that is a unit of the design has one free-text description, `README.md`, which people see when they browse the folder on GitHub or in an editor. Go packages also keep their package comment for the API.
 - **One rule for every level.** The principles at the top and every `README.md` below them are descriptions, and all follow D1: taken together, their text renders to code.
-- **The agents' entry.** Each repository's root `AGENTS.md` holds the agents' working rules: read the descriptions on the path from the root to any folder they touch, and verify with the checks the repository's code provides. It is procedure (D12), not description, and holds nothing else. Below the root there is no `AGENTS.md`: each folder has one description (S7), and a procedure that belongs to one folder is kept as a procedure (D12). Coding agents load `AGENTS.md` themselves but not `README.md`. Codex reads only from the root down to the folder it works in. There is no `CLAUDE.md` beside it, because Claude Code reads a `CLAUDE.md` instead of `AGENTS.md` when both exist.
+- **The agent runtimes' entry.** Each repository's root `AGENTS.md` holds the working rules for them: read the descriptions on the path from the root to any folder they touch, and verify with the checks the repository's code provides. It is procedure (D12), not description, and holds nothing else. Below the root there is no `AGENTS.md`: each folder has one description (S7), and a procedure that belongs to one folder is kept as a procedure (D12). Agent runtimes load `AGENTS.md` themselves but not `README.md`. Codex reads only from the root down to the folder it works in. There is no `CLAUDE.md` beside it, because Claude Code reads a `CLAUDE.md` instead of `AGENTS.md` when both exist.
 - **indre** holds:
   - this document's shared parts: the idea and its six questions, both looking-back tables, S, L and D, the paradigms table and the glossary;
   - the indre principles (I);
@@ -345,7 +346,7 @@ The docs are the declarative layer of the system. They describe in free English,
   - descriptions of its wire protocols, next to the test vectors that the Go and TypeScript code both use.
 - **ytre** holds:
   - the ytre principles (Y);
-  - a description for each part (apps, agents and turns, devices and pairing, the rooms client, the interface and its words, installers);
+  - a description for each part (apps, agent runtimes and turns, devices and pairing, the rooms client, the interface and its words, installers);
   - each distribution's identity, with its own description beside it (webapps.sh is the first);
   - descriptions for its browser code, folder by folder.
 
@@ -432,7 +433,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 **I14. Export a chosen view as an MCP server.**
 - *Why:* Plan 9's `exportfs` served a namespace to someone else.
-- *How:* indre serves; ytre chooses what goes in the view.
+- *How:* indre serves; ytre chooses what goes in the view. Any system may be the client: a script, a program or an agent runtime. Nothing about MCP needs AI.
 
 **I15. Instances belong to one installation.**
 - *How:* an HTTP pool or MCP session per installation and instance. Withdrawal cancels its pending calls.
@@ -466,6 +467,7 @@ The docs are the declarative layer of the system. They describe in free English,
 - *Why:* JSON-RPC and D-Bus made the name the action. CORBA and SOAP kept contracts apart from names, and the two drifted.
 - *How:*
   - Each name has a typed input and output, or for an event a typed payload, published under the name itself.
+  - It has the shape MCP gives a tool: the name, a plain description, and JSON Schema for the input and the output. The shape is borrowed because it describes a call well, with or without AI.
   - The contract is independent of MCP, HTTP and any carrier. An MCP tool, an HTTP path and a JSON-RPC method are renderings of the same name and contract at the edges (I13, I14).
   - A contract changes only with a new version in its name (S4).
 
@@ -533,7 +535,7 @@ The docs are the declarative layer of the system. They describe in free English,
    │ optional local nats-server acting as a leaf node            │
    ▼                                                             ▼
 ┌──────────────────────────────── Go core ────────────────────────────────┐
-│ ytre (policy): apps, views, rules, approvals, agents, UI                │◄── Claude Code / Codex
+│ ytre (policy): apps, views, rules, approvals, agent runtimes, UI        │◄── Claude Code / Codex
 │ ───────────────────────── decisions ↓   ↑ requests ──────────────────── │    (MCP over loopback)
 │ indre (mechanism): drivers · mediation hook · mount · export · worlds · │
 │                    roads · own root · key store · wire                  │
@@ -558,7 +560,7 @@ The docs are the declarative layer of the system. They describe in free English,
 | Where code runs | The server | The browser | JupyterLite | Tabs sleep, throttle and close |
 | Who starts a request | The browser | Anything with a grant calls into the browser, through the shell | X11, WebSockets | Treat a closed tab as "no responders" |
 | Where code comes from | The site's origin | Apps, whoever writes them | Plug-in systems | Sandbox anything not from the app's own origin |
-| Who the users are | People | Any caller, through the same names; the names make no difference between a person and an agent | Screen readers | One description for every caller |
+| Who the users are | People | Any caller, through the same names; the names make no difference between a person and a system | Screen readers | One description for every caller |
 | Updates | Deploy once | Every device | Desktop software | Signed, verified updates |
 | Internet dependence | Offline means broken | Offline works locally | Syncthing on a LAN | The internet connects worlds |
 
@@ -569,7 +571,10 @@ What stays the same: origins as boundaries, a uniform interface, statelessness o
 | Role | Layer | Meaning |
 |---|---|---|
 | **indre** | Mechanism | The core library: names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, mounts, wires, channels, bounds, key storage |
-| **ytre** | Policy and face | The project and code of the shell for web apps in the browser: apps, connectors, rules, approvals, agents, devices, the interface |
+| **ytre** | Policy and face | The project and code of the shell for web apps in the browser: apps, connectors, rules, approvals, the coordination of agent runtimes, devices, the interface |
+| **Person** | Both | Someone at an interface. Writes and sends made on their authority wait for them |
+| **System** | Both | Whatever acts and isn't a person: a program, a service, a device, a page, an agent. An agent is one type of system |
+| **Agent runtime** | ytre | Claude Code or Codex: the system that runs an agent. ytre coordinates agent runtimes and runs no agents itself |
 | **Distribution** | ytre | A named build of ytre: its name, domains, signing identity, styling and arrangement of views. webapps.sh is the first |
 | **Go core** | Both | The Go program on a device: ytre built on indre |
 | **Name** | indre | The one primitive: an identifier made of words, composed along the graph. A full name is an address and carries its typed contract; what it means is rendered by whatever carries it out |
@@ -589,8 +594,8 @@ What stays the same: origins as boundaries, a uniform interface, statelessness o
 | **Device floor** | Both | The oldest browsers, devices and systems the project supports |
 | **App** | ytre | A folder of static files with an `app.json`, on its own origin |
 | **Installation** | Both | One installed app within one shell; indre scopes names and instances to it |
-| **Turn** | ytre | One run of Claude Code or Codex with the shell's tools |
-| **Headless agent run** | ytre | An agent's turn run with no terminal attached |
+| **Turn** | ytre | One run of an agent runtime with the shell's tools |
+| **Headless turn** | ytre | A turn run with no terminal attached |
 | **Room** | Both | Live messaging between an app's pages, as CloudEvents: transport in indre, client API in ytre |
 | **Description** | Docs | A folder's free-text `README.md`: what the part is for, what it promises, what it relies on, what it must not do, what proves it |
 | **Gap** | Docs | A difference between the docs and the code: doc wrong, code wrong or doc silent |
