@@ -12,12 +12,14 @@ import (
 )
 
 var (
-	link  = regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	named = regexp.MustCompile("`([a-z0-9_.]+(?:_test\\.go|\\.test\\.mjs))`")
+	outside = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://|\]\(//|\bwww\.|\bmailto:`)
+	link    = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	named   = regexp.MustCompile("`([a-z0-9_.]+(?:_test\\.go|\\.test\\.mjs))`")
 )
 
 // Each part has one description (D3, S7), whose links lead somewhere and
-// whose proofs exist (D6). Only the root has rules for agent runtimes.
+// inside the repository (D13), and whose proofs exist (D6). Only the root has
+// rules for agent runtimes.
 func TestDescriptions(t *testing.T) {
 	repo := os.DirFS(".")
 	there := func(file string) bool {
@@ -40,6 +42,9 @@ func TestDescriptions(t *testing.T) {
 			b, err := fs.ReadFile(repo, file)
 			if err != nil {
 				return err
+			}
+			if m := outside.Find(b); m != nil {
+				t.Errorf("%s links outside the repository: %s", file, m) // D13
 			}
 			var to []string
 			for _, m := range link.FindAllStringSubmatch(string(b), -1) {

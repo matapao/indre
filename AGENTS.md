@@ -16,7 +16,7 @@ a time limit. Name and justify each lint suppression. Leave pushes, tags, releas
 Letters and numbers are the principles.
 
 1. **Names:** does it add or change a name? Is it composed along the graph, does it carry its contract, and is it role-specific, local and stable (S1, I3, I21)?
-2. **Kinds:** does it add a kind of thing or of caller to the core where a vocabulary of names would do? Does a name's meaning rest on its contract and description, not on what its words suggest (S11, S12)?
+2. **Kinds:** does it add a kind of thing or of caller to the core where a vocabulary of names would do? Does what a name does follow from its contract and description, not from what its words suggest (S11, S12)?
 3. **Authority:** was the capability handed explicitly? Can it only narrow when passed on (I5, I9)?
 4. **Trust:** does anything trust a request because of where it came from (I6)?
 5. **Promise:** enforced, requested or not covered? Does the description say which (S2)?
@@ -29,7 +29,7 @@ Letters and numbers are the principles.
 12. **One way:** is there already a way to do this (S7)?
 13. **Whole state:** can the state it carries be sent whole, and does a receiver converge from it (S8)?
 14. **Floor:** does it work on the oldest supported device (S9)?
-15. **Docs:** would a reader of any doc now expect something different? If so, are those docs changed at every level and place, and does the whole tree still read as one (D5)? If not, are the docs left alone? Does each new promise say what proves it (D6)?
+15. **Docs:** would a reader of any doc now expect something different? If so, are those docs changed at every level and place, and does the whole tree still read as one (D5)? If not, are the docs left alone? Does each new promise say what proves it (D6)? Is the text objective and to the point, with nothing that links outside the repository (D13)?
 
 ## Ask of a change to indre
 

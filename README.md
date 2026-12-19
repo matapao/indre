@@ -1,8 +1,8 @@
 # indre
 
-indre is the mechanism that [ytre](https://github.com/matapao/ytre), the shell for web apps in the browser, is built on: a Go library of names, the connections that carry them and the bounds they keep. The host above it authenticates each installation and decides which resources it may use. indre carries those decisions out.
+indre is the mechanism that ytre, the shell for web apps in the browser, is built on: a Go library of names, the connections that carry them and the bounds they keep. The host above it authenticates each installation and decides which resources it may use. indre carries those decisions out.
 
-[principles](principles/README.md) describes the idea, the rules shared with ytre, the boundary between the two and indre's own principles. Each folder describes its part, so read from here down as far as you need.
+[principles](principles/README.md) has the rules shared with ytre, the boundary between the two and indre's own rules. Each folder describes its part, so read from here down as far as you need.
 
 | Part | What it does |
 | --- | --- |
