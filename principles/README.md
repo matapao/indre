@@ -110,7 +110,7 @@ indre answers each with a mechanism, and ytre with a policy.
 
 **S5. Add a mechanism only when it's needed, and only once it's right.** Plain publish/subscribe is used until replay or offline delivery is needed; then a persistent stream on the same names.
 
-**S6. Plain words, in one text for every reader.** This holds for indre's operation descriptions, ytre's interface in English, bokmål and nynorsk, and the docs.
+**S6. Plain words, in one text for every reader.** This holds for indre's operation descriptions, ytre's interface in English and bokmål, and the docs.
 
 **S7. One way to do each thing.** A second way exists only while it replaces the first, and its description says what ends it. There is one way onto Wi-Fi, one way between worlds and one pairing flow.
 
