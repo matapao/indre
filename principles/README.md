@@ -1,25 +1,46 @@
 # indre and ytre: principles
 
-The rules that indre, the core, and ytre, the shell for web apps in the browser, follow. **S** is shared, **L** is the boundary between the two, **D** is the docs and **I** is indre. ytre's own rules, **Y**, are in its repository.
+Reaching anything through names, and the rules for carrying that out in indre, the core, and ytre, the shell for web apps in the browser.
 
-## Names
+The idea comes first, then the rules. **S** is shared, **L** is the boundary between the two, **D** is the docs and **I** is indre. ytre's own rules, **Y**, are in its repository.
 
-- Everything is reached through a name. A name is made of words, such as `home.kitchen.light.set`.
-- Names are composed along a directed acyclic graph. A full name is an address, and sending to it carries the action out. A name can have more than one parent.
-- A name and its typed contract are published together (I21).
-- What a name does is decided where it is carried out, within its contract and its description (S12).
-- A name can be carried out by none, one or many, or stand for a graph of other names (I27). The caller sees one name.
-- A person and a system use names the same way. Reach comes from grants (I9).
-- Names don't depend on what carries them: NATS, a wire over WebSocket, loopback or an in-process channel. HTTP, MCP and JSON-RPC are bridged to the same names and contracts. None of them needs AI.
-- Every call is designed for the same failures, in one process or across a network (S10).
+## The idea
+
+Everything is reached through names, and the names do the connecting. The name is the only primitive. Everything else is built from names.
+
+- **A name says nothing about what is behind it.** It is made of words, such as `home.kitchen.light.set`. Behind it there can be a device, a program, a page, a person at a screen, an agent runtime, a graph of other names, or nothing yet. The core knows no kinds of things: device, app, room and screen are vocabularies built from names (S11).
+- **Names are words in a graph.** Every action and every piece of state has a name. The names are nodes in a directed acyclic graph, and composing them along the graph gives a full name. A full name is an address: sending to it carries the action out. A node can sit under more than one parent, so the same light can be reached by its place and by its kind (I3).
+- **The name is the contract.** An action's name and its typed contract are published as one. The name says what is done, and the contract under it gives the types of the input and the output, as with a JSON-RPC method or an MCP tool. Whoever knows the name knows the contract (I21).
+- **What a name does is decided where it is carried out.** Within its contract and its description, `light.set` can switch a relay, call a bulb's own interface or light a lamp drawn on a screen. Each world has names of its own, so the same name can do different things in two worlds (S12).
+- **One name can stand for many.** It can reach several that carry it out, names mounted under it from elsewhere, or a graph composed behind it. The caller still sees one name.
+- **Whatever joins a world joins it the same way.** A person at an interface and any system, whether a phone, a Pi, a page, a service, a program or an agent runtime, add the names they carry out and subscribe to the names they use. The names make no difference between them. Reach comes from grants, never from what kind of thing holds them (I9).
+- **The caller doesn't need to know who carries a name out:** none, one or many. Request and reply, fan-out, work queues and "no responders" are all built on publish and subscribe.
+- **Names work on any carrier.** NATS is one. A wire over WebSocket, loopback and in-process channels are others. HTTP, MCP and JSON-RPC are bridged in: an HTTP path, an MCP tool and a JSON-RPC method map to the same name and the same contract. None of them needs AI. MCP describes and calls names for any system.
+- **A graph of actions is one more name.** Anyone can compose a directed acyclic graph of actions, graphs of graphs included, and publish it under a name with its own contract. The caller can't tell it from a single action. This is a different graph from the one the names form: that one is the address space, and the core keeps it. A graph of actions is composed from addresses, on top of the core (I27).
+- **Every call is designed for the same failures.** A call between two parts of one program can miss its deadline, be cancelled, find no responders, arrive twice or get lost, just as one across a network can. Nothing has to change when a part moves to another machine (S10).
+
+### Two layers, and what is built from them
+
+| Layer | Job |
+|---|---|
+| **indre** | **Mechanism.** Names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, wires, bounds. It carries decisions out and enforces them, and makes none |
+| **ytre** | **Policy and interface.** Apps, rooms, devices and chats, who gets which names, MCP views, approvals. It makes the decisions and shows them |
+| **A distribution** | **Name and look.** A build of ytre with its own name, domains, signing identity, styling and arrangement of views. webapps.sh is the first, and anyone can make another |
+
+### Six questions
+
+indre answers each with a mechanism, and ytre with a policy.
+
+| Question | indre | ytre |
+|---|---|---|
+| **What are things called?** | Names composed along a graph; local to an installation and a world; random at the gateway | Which apps, devices and chats exist, and what they're shown as |
+| **How few verbs?** | Publish, subscribe and request; every action is a name with its contract | Which names each grantee may use |
+| **Who composes?** | Mount, import, export: names joined into longer names | Which views go to whom |
+| **Where does authority come from?** | One trust root per world; credentials checked, imports approved, hooks enforced | Who is granted what, approved by the person |
+| **Does the wire remember?** | No. State is held under names, and can always be sent whole | Which named state an app keeps |
+| **What may change?** | What is published stays compatible | The rest can change with each release |
 
 ## The boundary between indre and ytre
-
-| Layer | Holds |
-|---|---|
-| **indre** | Mechanism: names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, wires, bounds |
-| **ytre** | Policy and interface: apps, rooms, devices, chats, who gets which names, MCP views, approvals |
-| **A distribution** | A build of ytre with its own name, domains, signing identity, styling and arrangement of views |
 
 | indre | ytre |
 |---|---|
