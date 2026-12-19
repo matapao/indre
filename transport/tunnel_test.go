@@ -188,8 +188,8 @@ func TestDialRefused(t *testing.T) {
 	gw := connect()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := Dial(ctx, gw, "nobody", nil); err == nil {
-		t.Fatal("a stream to a host that isn't there")
+	if _, err := Dial(ctx, gw, "nobody", nil); !errors.Is(err, nats.ErrNoResponders) {
+		t.Fatalf("a host that isn't there is known at once: %v", err)
 	}
 	host := connect()
 	if _, err := Listen(host, "h2"); err != nil {
