@@ -1,4 +1,4 @@
-# Working on Indre
+# Working on indre
 
 Read the descriptions first: [README.md](README.md), then the `README.md` in each folder on the path to what you
 touch. The [principles](principles/README.md) hold for all of it. Note what they lead you to expect, then compare
@@ -31,7 +31,7 @@ Letters and numbers are the principles.
 14. **Floor:** does it work on the oldest supported device (S9)?
 15. **Docs:** would a reader of any doc now expect something different? If so, are those docs changed at every level and place, and does the whole tree still read as one (D5)? If not, are the docs left alone? Does each new promise say what proves it (D6)?
 
-## Ask of a change to Indre
+## Ask of a change to indre
 
 16. **Does it pass all four tests of L5,** or should it incubate first (L6)?
 17. **Can any path reach a driver without passing the hook** (L1)? **Is the decision recorded there** (I12)?

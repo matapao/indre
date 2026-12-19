@@ -1,10 +1,10 @@
-# Indre and ytre: design principles
+# indre and ytre: design principles
 
-*Reaching anything through semantic names, and the principles for carrying that out in Indre (the core) and ytre (the shell for web apps in the browser), and the distributions built from ytre, of which webapps.sh is the first.*
+*Reaching anything through semantic names, and the principles for carrying that out in indre (the core) and ytre (the shell for web apps in the browser), and the distributions built from ytre, of which webapps.sh is the first.*
 
 This document describes what the system is meant to be and do, the rules it follows and why each one holds. It is one text for whoever builds, uses or works on the system. It starts from the system's own idea, then looks back at earlier architectures for what to learn from them and what to build on.
 
-Each principle has three parts: **rule**, **why** (the earlier idea, today's form of it, and what was learned) and **where** it applies. Prefixes mark the layer: **S** shared, **L** the boundary between the layers, **D** the docs, **I** Indre, **Y** ytre.
+Each principle has three parts: **rule**, **why** (the earlier idea, today's form of it, and what was learned) and **where** it applies. Prefixes mark the layer: **S** shared, **L** the boundary between the layers, **D** the docs, **I** indre, **Y** ytre.
 
 ## The idea
 
@@ -25,20 +25,20 @@ Two layers carry the idea out, split the oldest way there is: **mechanism versus
 
 | Layer | Job | Earlier idea |
 |---|---|---|
-| **Indre** | **Mechanism.** Names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, wires, bounds. It carries out decisions and enforces them. It never makes them | A kernel and its drivers; Plan 9's kernel and file servers; Linux with its security-module hooks |
+| **indre** | **Mechanism.** Names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, wires, bounds. It carries out decisions and enforces them. It never makes them | A kernel and its drivers; Plan 9's kernel and file servers; Linux with its security-module hooks |
 | **ytre** | **Policy and face.** Its vocabulary (apps, rooms, devices, chats), who gets which names, MCP views, approvals, and the interface, which a distribution styles and arranges. It makes decisions and shows them | The shell, which Unix named for the outer layer around the kernel; the window system and the tools; container tools on top of namespaces |
 | **A distribution** (webapps.sh is the first) | **Name and look.** A build of ytre with its own name, domains, signing identity, styling and arrangement of views. Anyone can make another | Linux distributions built from one kernel; X11's window managers and desktops on one display server; the browsers built from Chromium |
 
-Every system keeps answering the same six questions. Indre answers them as mechanism; ytre answers them as policy.
+Every system keeps answering the same six questions. indre answers them as mechanism; ytre answers them as policy.
 
-| Question | Indre's answer (mechanism) | ytre's answer (policy) |
+| Question | indre's answer (mechanism) | ytre's answer (policy) |
 |---|---|---|
 | **What are things called?** | Semantic names composed along a graph; local to an installation and a world; random at the gateway | Which apps, devices and chats exist, and what they're shown as |
 | **How few verbs?** | Publish, subscribe and request; every action is a name with its contract | Which names each grantee may use, whatever it is |
 | **Who composes?** | Mount, import, export: names joined into longer sentences | Which views go to whom |
 | **Where does authority come from?** | One trust root per world; credentials checked, imports approved, hooks enforced | Who is granted what, approved by the person |
 | **Does the wire remember?** | No; state is held under names, and can always be sent whole | Which named state an app keeps |
-| **Right or compatible?** | Compatible once published; slow to change | Free to change fast, because Indre doesn't |
+| **Right or compatible?** | Compatible once published; slow to change | Free to change fast, because indre doesn't |
 
 ## Looking back: names, contracts and publish/subscribe
 
@@ -68,40 +68,40 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 
 | Older ideas | What they converged into | Where it lives here |
 |---|---|---|
-| Unix's mechanism vs policy; X11's "mechanism, not policy"; Linux namespaces vs container tools | **A core that enforces and an outer layer that decides** | Indre / ytre |
-| Plan 9 devices and file servers (`webfs` for HTTP, `ftpfs`); Linux VFS drivers; Go's `io/fs`, `database/sql/driver`, `http.RoundTripper` | **One interface, many drivers** | Indre's drivers and carriers: HTTP/REST, MCP, JSON-RPC, files, publish/subscribe carriers, processes |
-| Linux Security Modules (proposed 2001, in Linux 2.6): hooks on every access, policy plugged in (SELinux, AppArmor, Landlock); the Orange Book's audit requirement | **A mediation hook the mechanism enforces, policy fills in, and every decision is recorded at** | Indre's hook on every driver call; ytre's outbox and inbox decide |
-| Unix "everything is a file"; Plan 9's 9P; REST's uniform interface | **A small set of verbs, with operations described by schemas** (HTTP methods, MCP tools and resources, NATS subjects) | Indre's operation contract; ytre's action registry |
-| Plan 9's per-process namespace; Unix users per machine | **Per-principal views:** browser origins, Linux namespaces, NATS accounts, WASI | Indre's mounts per installation; ytre's origins per app; one world per shell |
-| Plan 9's `exportfs` | **Serving a chosen view to someone else** | Indre exports a view as an MCP server; ytre chooses the view |
-| Unix ambient authority; browser cookies | **Capabilities:** WASI, Linux `fchroot` + `failfs`, NATS subject permissions, audience-bound tokens | Indre enforces them; ytre grants them |
+| Unix's mechanism vs policy; X11's "mechanism, not policy"; Linux namespaces vs container tools | **A core that enforces and an outer layer that decides** | indre / ytre |
+| Plan 9 devices and file servers (`webfs` for HTTP, `ftpfs`); Linux VFS drivers; Go's `io/fs`, `database/sql/driver`, `http.RoundTripper` | **One interface, many drivers** | indre's drivers and carriers: HTTP/REST, MCP, JSON-RPC, files, publish/subscribe carriers, processes |
+| Linux Security Modules (proposed 2001, in Linux 2.6): hooks on every access, policy plugged in (SELinux, AppArmor, Landlock); the Orange Book's audit requirement | **A mediation hook the mechanism enforces, policy fills in, and every decision is recorded at** | indre's hook on every driver call; ytre's outbox and inbox decide |
+| Unix "everything is a file"; Plan 9's 9P; REST's uniform interface | **A small set of verbs, with operations described by schemas** (HTTP methods, MCP tools and resources, NATS subjects) | indre's operation contract; ytre's action registry |
+| Plan 9's per-process namespace; Unix users per machine | **Per-principal views:** browser origins, Linux namespaces, NATS accounts, WASI | indre's mounts per installation; ytre's origins per app; one world per shell |
+| Plan 9's `exportfs` | **Serving a chosen view to someone else** | indre exports a view as an MCP server; ytre chooses the view |
+| Unix ambient authority; browser cookies | **Capabilities:** WASI, Linux `fchroot` + `failfs`, NATS subject permissions, audience-bound tokens | indre enforces them; ytre grants them |
 | Central login servers; X.509; Kerberos | **Decentralised keys and one root per domain:** SPKI/SDSI, NATS's operator, account and user chain, WebID, passkeys, Web Bot Auth | One trust root per world; every credential derived from it |
-| Plan 9's `factotum`; ssh-agent | **One holder of secrets:** OS keychains, password managers, agent wallets | Indre stores keys; ytre decides who may use them |
-| Stateful sessions (9P fids, MCP before 2026) | **A stateless wire with named state:** REST, NATS core, MCP 2026-07-28 | Indre |
+| Plan 9's `factotum`; ssh-agent | **One holder of secrets:** OS keychains, password managers, agent wallets | indre stores keys; ytre decides who may use them |
+| Stateful sessions (9P fids, MCP before 2026) | **A stateless wire with named state:** REST, NATS core, MCP 2026-07-28 | indre |
 | Edge-triggered signals and events; Borg's and Omega's control loops | **Level-triggered state:** desired state held in one place, reconciled; Kubernetes controllers | Whole state on every road; events as hints |
-| Location transparency (Plan 9, RPC) | **Hide the address, never the failure** (Waldo et al., 1994) | Indre's failure semantics; ytre's messages to people |
+| Location transparency (Plan 9, RPC) | **Hide the address, never the failure** (Waldo et al., 1994) | indre's failure semantics; ytre's messages to people |
 | Waldo et al.'s note; Jepsen; FoundationDB's deterministic simulation; chaos engineering | **Test every placement under the same faults** | One fault model for in-process and networked calls; carriers that can inject faults |
 | Code on the server; thin terminals | **Code where the person is:** local-first software, JupyterLite | ytre: the browser runs apps; the Go core holds authority |
 | X11's display server; Plan 9's `rio` and `drawterm` | **Remote input and display behind a local-looking interface** | A device's input and output, carried by names |
 | Venti; git | **Content addressing** | ytre's locked apps and storage |
-| Enterprise Integration Patterns: commands vs events | **Request/reply for commands; CloudEvents for events** | Indre's wire; ytre's rooms |
-| Linux "don't break userspace"; Go 1; "don't break the web" | **Compatibility promises and deprecation windows** | Indre's versioned module and wire names; ytre's app formats |
+| Enterprise Integration Patterns: commands vs events | **Request/reply for commands; CloudEvents for events** | indre's wire; ytre's rooms |
+| Linux "don't break userspace"; Go 1; "don't break the web" | **Compatibility promises and deprecation windows** | indre's versioned module and wire names; ytre's app formats |
 | Browser support tables; minimum OS versions per Go release | **A declared floor:** Baseline's "widely available" | The device floor every layer is built to |
-| Go's `golang.org/x` incubation before the standard library | **Incubate, then promise** | Code earns its way into Indre's stable surface |
-| The end-to-end argument (1984) | **Trust and reliability at the ends;** relays are dumb pipes | Indre's sealed roads; apps choose reliable or droppable messages |
-| Saltzer and Schroeder (1975): least privilege, complete mediation, fail-safe defaults, psychological acceptability | **Mediate access instead of forbidding it,** so protection doesn't break the work | Indre's hook; ytre's agent modes |
+| Go's `golang.org/x` incubation before the standard library | **Incubate, then promise** | Code earns its way into indre's stable surface |
+| The end-to-end argument (1984) | **Trust and reliability at the ends;** relays are dumb pipes | indre's sealed roads; apps choose reliable or droppable messages |
+| Saltzer and Schroeder (1975): least privilege, complete mediation, fail-safe defaults, psychological acceptability | **Mediate access instead of forbidding it,** so protection doesn't break the work | indre's hook; ytre's agent modes |
 | Human confirmation (`factotum` prompts; Bluetooth numeric comparison) | **A person stays in the loop:** MCP's MRTR, consent screens | ytre's pairing approval, outbox and inbox |
 | Principle of least power | **Declarative data over code** | Contracts as data under each name |
-| Zero trust (BeyondCorp, 2014) | **Trust follows credentials, not network position** | Indre's listeners; ytre's pairing |
+| Zero trust (BeyondCorp, 2014) | **Trust follows credentials, not network position** | indre's listeners; ytre's pairing |
 | The browser as user agent | **The user agent becomes an AI agent** (Gemini in Chrome's auto browse, Perplexity Comet, Claude in Chrome; WebMCP) | ytre: one action registry, whoever calls (Y7) |
 | Thompson's "Reflections on Trusting Trust" (1984); signed package archives | **Provenance for software:** signed releases, build attestations | Releases trusted the way data is |
 | Knuth's literate programming; Parnas's module specifications and "how and why to fake it"; Simon's hierarchy of nearly decomposable systems; man pages and design papers | **Free-text docs beside the code, nested like the code:** `AGENTS.md` in many repositories; spec-anchored development | The docs as the declarative layer of both repositories |
 
-## The boundary between Indre and ytre
+## The boundary between indre and ytre
 
 ### The split
 
-| Indre: mechanism | ytre: policy and face |
+| indre: mechanism | ytre: policy and face |
 |---|---|
 | **Drivers and carriers:** HTTP/REST, MCP client, JSON-RPC, files, publish/subscribe carriers (NATS, a wire over WebSocket, loopback, in-process), rooms, process (start and stream a program) | Which connectors exist; adding and configuring them in Settings |
 | **Mounting:** a driver's tools and resources become names in an installation's namespace | Who gets which view, whatever they are |
@@ -123,15 +123,15 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 **L1. No driver bypasses the hook.**
 - *Why:* complete mediation (Saltzer and Schroeder). The LSM lesson: put the hook in the mechanism, and policy can rely on it.
 
-**L2. Drivers return Indre's shape, never their protocol's.**
+**L2. Drivers return indre's shape, never their protocol's.**
 - *Why:* hardware changes behind a stable driver interface. MCP has had five specification releases since November 2024, and the fifth, 2026-07-28, removed sessions and the handshake. A new revision should change one driver, not ytre.
 
-**L3. Indre never imports ytre,** and contains no app IDs, interface words or product names such as "Claude Code."
+**L3. indre never imports ytre,** and contains no app IDs, interface words or product names such as "Claude Code."
 - *Why:* dependencies point one way, so the core can serve other shells, native apps, command-line tools and devices.
 
-**L4. Indre carries the "enforced" tier of every promise.** ytre's promises are built on Indre's (S2).
+**L4. indre carries the "enforced" tier of every promise.** ytre's promises are built on indre's (S2).
 
-**L5. Something belongs in Indre only if it passes all four tests:**
+**L5. Something belongs in indre only if it passes all four tests:**
 1. **Mechanism, not decision:** it carries something out without deciding whether it should happen.
 2. **Part of an enforced promise:** it must hold even if ytre has a bug.
 3. **More than one user:** another shell, a native app, a command-line tool or a device would need it.
@@ -139,25 +139,25 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 
 - *Why:* Tanenbaum vs Torvalds (1992). Linux won by going big, but only by staying modular and keeping policy out of the kernel. Go's standard library grows slowly on purpose; "a little copying is better than a little dependency."
 
-**L6. Incubate before promising, and say which is which.** New mechanism starts in an `indre/x/…` path or an internal package, and enters Indre's stable surface once it passes L5. Every Indre package says whether it is stable or incubating. Stable packages follow semantic versions, and wire names carry their version (S4).
+**L6. Incubate before promising, and say which is which.** New mechanism starts in an `indre/x/…` path or an internal package, and enters indre's stable surface once it passes L5. Every indre package says whether it is stable or incubating. Stable packages follow semantic versions, and wire names carry their version (S4).
 - *Why:* Go's `golang.org/x` repositories; the Go 1 promise covers only what it names. A foundation nobody can name a version of can only be built on in lockstep.
 
-**L7. Watch for policy creeping into Indre.** The warning signs:
-- an Indre package needs an interface word, an app ID format or a product name;
-- an Indre function returns a *decision* rather than carrying one out;
-- Indre changes whenever Claude Code, Codex or MCP releases (that should change one driver at most);
+**L7. Watch for policy creeping into indre.** The warning signs:
+- an indre package needs an interface word, an app ID format or a product name;
+- an indre function returns a *decision* rather than carrying one out;
+- indre changes whenever Claude Code, Codex or MCP releases (that should change one driver at most);
 - ytre calls a driver directly, bypassing the hook.
 
-**L8. Each layer of the design has one owner in the code.** Roads, worlds, drivers and the hook, mounts, wires and channels are Indre's parts. Apps, agents, devices, the rooms client API and the interface are ytre's parts. No package holds the work of several of them.
+**L8. Each layer of the design has one owner in the code.** Roads, worlds, drivers and the hook, mounts, wires and channels are indre's parts. Apps, agents, devices, the rooms client API and the interface are ytre's parts. No package holds the work of several of them.
 - *Why:* Unix's "do one thing well"; Plan 9's file servers each served one namespace; Simon's near-decomposable hierarchies, where parts interact weakly and can be understood alone.
-- *Learning:* a package that holds several layers hides their coupling, and its docs can't be written without describing its neighbours' insides (D3). Moving mechanism into Indre is also how the shell stays split.
+- *Learning:* a package that holds several layers hides their coupling, and its docs can't be written without describing its neighbours' insides (D3). Moving mechanism into indre is also how the shell stays split.
 
-**L9. ytre opens no connection of its own.** Every listener and every dial goes through Indre: the roads that serve the browser and other devices, the link to the NATS hub, the drivers that call HTTP APIs and MCP servers, and the callbacks of a sign-in. ytre gives Indre handlers to serve and requests to make, and chooses the limits they run under.
+**L9. ytre opens no connection of its own.** Every listener and every dial goes through indre: the roads that serve the browser and other devices, the link to the NATS hub, the drivers that call HTTP APIs and MCP servers, and the callbacks of a sign-in. ytre gives indre handlers to serve and requests to make, and chooses the limits they run under.
 - *Why:*
   - In Plan 9, programs reached the network through `/net`, served by the kernel, so the same rules applied to every connection.
   - Chromium moved its network access into one network service, so the rest of the browser opens no sockets of its own.
 - *Learning:* guards written in each place that dials drift apart: public addresses only, one verified connection, the TLS floor (S9), deadlines (S10), bounds (I20). Kept in one place, every connection gets them.
-- *How:* Indre offers listening and dialling with those guards as parameters, and ytre picks them. New roads and drivers start incubating in Indre (L6), not in ytre.
+- *How:* indre offers listening and dialling with those guards as parameters, and ytre picks them. New roads and drivers start incubating in indre (L6), not in ytre.
 
 ## Shared principles
 
@@ -171,7 +171,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 
 | Tier | Who enforces it | Examples |
 |---|---|---|
-| **Enforced** | Indre, and ytre's own code | The hook, mounts, credentials, roads, bounds; ytre's tool sets, app scoping, tokens |
+| **Enforced** | indre, and ytre's own code | The hook, mounts, credentials, roads, bounds; ytre's tool sets, app scoping, tokens |
 | **Requested** | Another product, at ytre's request | Settings asking Claude Code and Codex to scope or drop their own tools, sandbox their writes and keep their network off |
 | **Not covered** | Nobody, unless the OS separates processes | What an agent's own tools can do that its provider neither asks about nor blocks, such as a read the provider doesn't confine, or anything the person's own agent settings pre-approve |
 
@@ -179,12 +179,12 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 
 **S3. Hide the address, never the failure.**
 - *Why:* Waldo et al. (1994): networks fail in ways local calls don't.
-- *Indre:* timeouts, "no responders" as its own case, request IDs for safe retries, end markers on streams, cancellation forwarded.
+- *indre:* timeouts, "no responders" as its own case, request IDs for safe retries, end markers on streams, cancellation forwarded.
 - *ytre:* tells the person plainly, for example "your computer is asleep" instead of a silent wait.
 
 **S4. Don't break what's published.**
 - *Why:* Linux "we do not break userspace"; the Go 1 promise; "don't break the web"; MCP's 12-month deprecation policy.
-- *Indre:* semantic versions for the module, with a new major path for breaking changes, and versioned wire names (`indre.wires.v1`, then `v2`).
+- *indre:* semantic versions for the module, with a new major path for breaking changes, and versioned wire names (`indre.wires.v1`, then `v2`).
 - *ytre:* `app.json`, `.webapp`, `webapps.rooms.v1`, and every published name with its contract. Published names keep their spelling whatever the project or a distribution is called (I4).
 
 **S5. Add a mechanism only when it's needed, and only once it's right.**
@@ -193,7 +193,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 
 **S6. Plain words, in one text for every reader.**
 - *Why:* Unix text served people and programs alike, and accessibility gives a screen reader the same page everyone else gets. A second text for another kind of reader drifts from the first.
-- *Where:* Indre's operation descriptions; ytre's interface in English, bokmål and nynorsk; the docs ([below](#the-docs-alongside-the-code)).
+- *Where:* indre's operation descriptions; ytre's interface in English, bokmål and nynorsk; the docs ([below](#the-docs-alongside-the-code)).
 
 **S7. One way to do each thing.** A second way exists only while it replaces the first, and its description says what ends it.
 - *Why:* Go's preference for one obvious way; Kubernetes' and MCP's deprecation policies made replacement workable by giving old and new a stated overlap.
@@ -209,7 +209,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
 **S9. Declare the device floor.** The oldest browsers, devices and systems the project supports are stated. Crypto, transports, browser features and builds are all chosen to work on that floor, and raising it is a decision made in the docs, never a side effect of a change.
 - *Why:* today's web states its floor with Baseline ("widely available"); Go lists the oldest systems each release supports.
 - *Learning:* a floor nobody states gets set by accident, by the newest dependency or a security setting.
-- *Where:* ytre's builds, including any build for older phones; Indre's roads and the TLS versions each accepts.
+- *Where:* ytre's builds, including any build for older phones; indre's roads and the TLS versions each accepts.
 
 **S10. One fault model for every placement.** Every call is designed for a missed deadline, a cancellation, no responders, a duplicate and a lost message, whether it stays inside one program on one CPU or crosses the world.
 - *Why:*
@@ -231,7 +231,7 @@ Carrying the idea out needs more than names: authority, mediation, failure, comp
   - The Semantic Web hoped for one shared ontology, which never came. Shared vocabularies such as schema.org took hold one at a time.
 - *Learning:* a kind built into the core can't be changed by those who use it, while a vocabulary can be replaced by them.
 - *How:*
-  - Indre's packages define no device, app, person or agent types, and its approvals link installations.
+  - indre's packages define no device, app, person or agent types, and its approvals link installations.
   - ytre's kinds, its apps, rooms, devices, chats and actions, are its vocabulary on the names, versioned like any contract (S4).
   - Nothing in a name or its contract says what kind of thing calls it or carries it out. A person at an interface, an agent, a program and a graph call a name the same way, and reach comes only from grants (I9, Y2).
 
@@ -316,10 +316,10 @@ The docs are the declarative layer of the system. They describe in free English,
   - A *why* may cite the history of other systems as reasoning when it shapes how a rule is carried out (D1). That is rationale, not chronology.
   - Questions not yet decided, plans and sources render to no code, so they are handled outside the repositories.
 
-**D9. Shared principles live once, where the dependencies point.** The shared principles (S), boundary rules (L), these doc principles (D) and the glossary live in Indre. ytre refers to them and never copies them.
+**D9. Shared principles live once, where the dependencies point.** The shared principles (S), boundary rules (L), these doc principles (D) and the glossary live in indre. ytre refers to them and never copies them.
 - *Why:* Parnas's "uses" hierarchy, applied to docs: the policy layer depends on the mechanism, never the reverse (L3).
 - *Learning:* copies drift, and a separate docs repository adds a third version to keep in step.
-- *How:* ytre reads Indre's docs at the Indre version it builds against, so its docs and its code always come from the same release.
+- *How:* ytre reads indre's docs at the indre version it builds against, so its docs and its code always come from the same release.
 
 **D10. The owners decide the principles.** Everyone else carries a decided change down through the levels and proposes changes to the principles. A change in meaning comes with the change to what proves it (D6).
 - *Earlier:* the RFC process; Linux maintainers; Go's proposal process.
@@ -338,9 +338,9 @@ The docs are the declarative layer of the system. They describe in free English,
 - **The carrier.** Each folder that is a unit of the design has one free-text description, `README.md`, which people see when they browse the folder on GitHub or in an editor. Go packages also keep their package comment for the API.
 - **One rule for every level.** The principles at the top and every `README.md` below them are descriptions, and all follow D1: taken together, their text renders to code.
 - **The agents' entry.** Each repository's root `AGENTS.md` holds the agents' working rules: read the descriptions on the path from the root to any folder they touch, and verify with the checks the repository's code provides. It is procedure (D12), not description, and holds nothing else. Below the root there is no `AGENTS.md`: each folder has one description (S7), and a procedure that belongs to one folder is kept as a procedure (D12). Coding agents load `AGENTS.md` themselves but not `README.md`. Codex reads only from the root down to the folder it works in. There is no `CLAUDE.md` beside it, because Claude Code reads a `CLAUDE.md` instead of `AGENTS.md` when both exist.
-- **Indre** holds:
+- **indre** holds:
   - this document's shared parts: the idea and its six questions, both looking-back tables, S, L and D, the paradigms table and the glossary;
-  - the Indre principles (I);
+  - the indre principles (I);
   - one description for each part (drivers, the hook, mounts, wires, channels, roads, worlds, rooms);
   - descriptions of its wire protocols, next to the test vectors that the Go and TypeScript code both use.
 - **ytre** holds:
@@ -349,18 +349,18 @@ The docs are the declarative layer of the system. They describe in free English,
   - each distribution's identity, with its own description beside it (webapps.sh is the first);
   - descriptions for its browser code, folder by folder.
 
-  It refers to Indre's shared parts at the version it builds against.
+  It refers to indre's shared parts at the version it builds against.
 - **Product specifics** belong in the description of the part that handles them, never in the principles. That covers Claude Code's and Codex's settings, TLS versions, file names, and a distribution's name and domains.
 - **A design that isn't meant to be built yet stays out of the repositories,** because a doc in the tree is a promise (D1).
 - **Checks sit with what they prove** (D6): import rules beside the code they guard, test vectors beside the protocol they describe, examples beside the API.
 - **The checklists are a procedure,** kept apart from the descriptions (D12).
 - **Open questions, plans and sources live outside the repositories** (D1, D8).
 
-## Indre principles (mechanism)
+## indre principles (mechanism)
 
 ### Names and worlds
 
-**I1. Each shell is the centre of its own world. Indre provides the mechanism: the road admits worlds; the world admits members.**
+**I1. Each shell is the centre of its own world. indre provides the mechanism: the road admits worlds; the world admits members.**
 - *Why:* classic Unix machines were each their own root; SPKI/SDSI made authority local to a key; NATS operators sign accounts and account owners sign users; Solid's pod is the centre of its owner's world.
 - *Where:* enrollment from a public key, after which each shell receives only what is sent to its name; pairing into the world.
 
@@ -400,7 +400,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 **I8. One holder of secrets, as a service.**
 - *Why:* `factotum`; OS keychains.
-- *How:* Indre stores keys and performs operations with them. Callers never see raw secrets. ytre decides who may use which.
+- *How:* indre stores keys and performs operations with them. Callers never see raw secrets. ytre decides who may use which.
 
 **I9. Delegation can only narrow access.**
 - *Why:* capability attenuation (SPKI/SDSI, macaroons, UCAN); NATS scoped signing keys, where every user a key issues gets exactly that key's fixed permission set.
@@ -423,7 +423,7 @@ The docs are the declarative layer of the system. They describe in free English,
 **I12. Every driver call passes one mediation hook that no driver can bypass, and every decision is recorded there.**
 - *Why:* complete mediation; Linux Security Modules; the Orange Book required an audit trail at the point of mediation, and Linux's audit system sits beside its security hooks.
 - *How:*
-  - Indre holds the call, asks the policy above for a decision, then sends exactly what was decided. ytre's outbox and inbox are the policy.
+  - indre holds the call, asks the policy above for a decision, then sends exactly what was decided. ytre's outbox and inbox are the policy.
   - The record is one place for every road and caller: who asked, by which road, for what, what was decided and by whom. The turn records of Y9 draw from it.
 
 **I13. Drivers absorb protocol versions.**
@@ -432,7 +432,7 @@ The docs are the declarative layer of the system. They describe in free English,
 
 **I14. Export a chosen view as an MCP server.**
 - *Why:* Plan 9's `exportfs` served a namespace to someone else.
-- *How:* Indre serves; ytre chooses what goes in the view.
+- *How:* indre serves; ytre chooses what goes in the view.
 
 **I15. Instances belong to one installation.**
 - *How:* an HTTP pool or MCP session per installation and instance. Withdrawal cancels its pending calls.
@@ -507,7 +507,7 @@ The docs are the declarative layer of the system. They describe in free English,
 - *How:*
   - A graph is declared as data. Its nodes are names, and its edges map outputs to inputs by their contracts (I21). Contracts are checked when the graph is composed, and a cycle inside a graph is refused then.
   - The graph is published under its own name and contract, and called like any other name. Graphs of graphs are just names calling names.
-  - A runner carries out a graph using only the core's public names and contracts. It incubates in Indre's experimental space (L6), and the core gains nothing graph-specific.
+  - A runner carries out a graph using only the core's public names and contracts. It incubates in indre's experimental space (L6), and the core gains nothing graph-specific.
   - A graph's result says what happened at each node: which name failed, with what, and how much was done. Large data passes by reference (I19). When a name has several carriers-out sharing a queue, another takes over if one fails.
 
 **I28. Every call carries what composition needs: a deadline, a trace, a hop count, and a failure that says where it happened.**
@@ -535,14 +535,14 @@ The docs are the declarative layer of the system. They describe in free English,
 ┌──────────────────────────────── Go core ────────────────────────────────┐
 │ ytre (policy): apps, views, rules, approvals, agents, UI                │◄── Claude Code / Codex
 │ ───────────────────────── decisions ↓   ↑ requests ──────────────────── │    (MCP over loopback)
-│ Indre (mechanism): drivers · mediation hook · mount · export · worlds · │
+│ indre (mechanism): drivers · mediation hook · mount · export · worlds · │
 │                    roads · own root · key store · wire                  │
 └─────────────────────────────────────────────────────────────────────────┘
    App pages run in the browser, each on its own origin (sandboxed frames
    where needed), and reach the core through wires.
 ```
 
-- **Inside a world:** ytre decides and Indre enforces.
+- **Inside a world:** ytre decides and indre enforces.
 - **Between worlds:** the NATS hub and the gateway carry traffic and decide nothing about membership.
 - **In the browser:** code runs and the person sees.
 - **On Wi-Fi alone:** everything except the gateway, the NATS hub and cloud AI keeps working, over HTTPS under the world's own root.
@@ -568,29 +568,29 @@ What stays the same: origins as boundaries, a uniform interface, statelessness o
 
 | Role | Layer | Meaning |
 |---|---|---|
-| **Indre** | Mechanism | The core library: names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, mounts, wires, channels, bounds, key storage |
+| **indre** | Mechanism | The core library: names and the graph, carriers, worlds, roads, trust roots, drivers, the mediation hook, mounts, wires, channels, bounds, key storage |
 | **ytre** | Policy and face | The project and code of the shell for web apps in the browser: apps, connectors, rules, approvals, agents, devices, the interface |
 | **Distribution** | ytre | A named build of ytre: its name, domains, signing identity, styling and arrangement of views. webapps.sh is the first |
-| **Go core** | Both | The Go program on a device: ytre built on Indre |
-| **Name** | Indre | The one primitive: an identifier made of words, composed along the graph. A full name is an address and carries its typed contract; what it means is rendered by whatever carries it out |
-| **Carrier** | Indre | What moves messages for names: NATS, a wire over WebSocket, loopback, in-process channels |
-| **Graph** | Indre (runner); ytre (who may define it) | A directed acyclic graph of names, declared as data and published as one name with its contract |
-| **Deadline** | Indre | The time by which a call must be answered, carried into every call it makes |
+| **Go core** | Both | The Go program on a device: ytre built on indre |
+| **Name** | indre | The one primitive: an identifier made of words, composed along the graph. A full name is an address and carries its typed contract; what it means is rendered by whatever carries it out |
+| **Carrier** | indre | What moves messages for names: NATS, a wire over WebSocket, loopback, in-process channels |
+| **Graph** | indre (runner); ytre (who may define it) | A directed acyclic graph of names, declared as data and published as one name with its contract |
+| **Deadline** | indre | The time by which a call must be answered, carried into every call it makes |
 | **Vocabulary** | Above the core | A set of names, with their contracts and descriptions, that makes up a kind of thing, such as ytre's apps, rooms and devices |
-| **Driver** | Indre | Talks to one kind of thing (HTTP API, MCP server, files, subjects, a process) and returns Indre's shape |
-| **Mediation hook** | Indre | The single point every driver call passes; ytre's policy decides there, and every decision is recorded there |
-| **Trust root** | Indre | A world's one root key, limited to the world's own names; every credential in the world derives from it |
-| **Road** | Indre | A way into a world: loopback, direct Wi-Fi, the relay through the NATS hub, sealed or edge gateway routes, the pinned control channel |
-| **Local nats-server** | Indre | A NATS server on a device (Indre's optional embedded broker, or a native installation) |
+| **Driver** | indre | Talks to one kind of thing (HTTP API, MCP server, files, subjects, a process) and returns indre's shape |
+| **Mediation hook** | indre | The single point every driver call passes; ytre's policy decides there, and every decision is recorded there |
+| **Trust root** | indre | A world's one root key, limited to the world's own names; every credential in the world derives from it |
+| **Road** | indre | A way into a world: loopback, direct Wi-Fi, the relay through the NATS hub, sealed or edge gateway routes, the pinned control channel |
+| **Local nats-server** | indre | A NATS server on a device (indre's optional embedded broker, or a native installation) |
 | **NATS hub** | Road | The internet-facing NATS server that shells connect out to, directly or through a local nats-server acting as a leaf node |
 | **HTTPS gateway** | Road | The public HTTPS endpoint that turns HTTP requests into names and back, routing by random name |
-| **World** | Indre | One shell plus everything paired with it; the shell is its only authority |
+| **World** | indre | One shell plus everything paired with it; the shell is its only authority |
 | **Device** | ytre | In ytre's vocabulary, a phone, laptop, TV, Pi or page paired into a world. To the names it is one more thing that carries out and uses them |
 | **Device floor** | Both | The oldest browsers, devices and systems the project supports |
 | **App** | ytre | A folder of static files with an `app.json`, on its own origin |
-| **Installation** | Both | One installed app within one shell; Indre scopes names and instances to it |
+| **Installation** | Both | One installed app within one shell; indre scopes names and instances to it |
 | **Turn** | ytre | One run of Claude Code or Codex with the shell's tools |
 | **Headless agent run** | ytre | An agent's turn run with no terminal attached |
-| **Room** | Both | Live messaging between an app's pages, as CloudEvents: transport in Indre, client API in ytre |
+| **Room** | Both | Live messaging between an app's pages, as CloudEvents: transport in indre, client API in ytre |
 | **Description** | Docs | A folder's free-text `README.md`: what the part is for, what it promises, what it relies on, what it must not do, what proves it |
 | **Gap** | Docs | A difference between the docs and the code: doc wrong, code wrong or doc silent |

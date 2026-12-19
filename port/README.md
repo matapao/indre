@@ -12,7 +12,7 @@ Moves frames inside one process, in order and within bounds. Everything that has
 
 **Promises.** Frames in one direction keep their order. Both sides end together, and `Err` says why, with nil for a clean end. Cancelling interrupts a write that is waiting. Neither type grows past the capacity it was given.
 
-**Relies on** Go's channels and nothing else in Indre.
+**Relies on** Go's channels and nothing else in indre.
 
 **Doesn't** look inside a frame, copy it or say who may send it. The sender leaves the bytes alone once they are sent.
 
