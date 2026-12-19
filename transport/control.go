@@ -1,7 +1,7 @@
 package transport
 
 // A pinned stream carries public OAuth and MCP, and can also carry an
-// independently encrypted device channel. One host subscription receives
+// independently encrypted channel. One host subscription receives
 // stream opens. Legacy profiles also subscribe to the tunnel family.
 //
 // The gateway ends public TLS and establishes TLS 1.3 to the host. The
@@ -51,7 +51,7 @@ func PinMatches(name string, cert *x509.Certificate) bool {
 // connector's, under the gateway's connector zone) whose public TLS the
 // gateway ended, and starts TLS 1.3 over it, pinned to name: it returns once
 // the host has shown it holds the key name was made from, and takes the
-// protocol the chat and the gateway speak, which passes it unread.
+// protocol the caller and the gateway speak, which passes it unread.
 func DialControl(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, error) {
 	return dialControl(ctx, nc, host, name, nil)
 }
@@ -101,7 +101,7 @@ func ListenControl(nc *nats.Conn, host string) (*Listener, error) {
 // streams: to subscribe to the first two, to publish to the third.
 func ControlSubjects(host string) (open, up, down string) { return subjects(controlChannel, host) }
 
-// DataSubjects are the same for the streams of devices' names (Listen).
+// DataSubjects are the same for the streams of random names (Listen).
 func DataSubjects(host string) (open, up, down string) { return subjects(dataChannel, host) }
 
 func subjects(channel, host string) (open, up, down string) {

@@ -30,6 +30,13 @@ jobs:
           diff -u /dev/null "$RUNNER_TEMP/gofmt"
           go vet ./...
           GOOS=windows go vet ./...
+      - name: Builds without cgo everywhere it runs
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build ./...
+          done
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
@@ -52,11 +59,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-          package-manager-cache: false
-      - run: node --test transport/pair.test.mjs
       - run: go test -race -shuffle=on -count=1 ./...
         if: runner.os != 'Windows' || runner.arch != 'ARM64' # the race detector has no windows/arm64 build
       - run: go test -shuffle=on -count=1 ./...

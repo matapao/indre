@@ -12,8 +12,8 @@ type Binding struct {
 	Resource string `json:"resource,omitempty"`
 }
 
-// Approval is the host's assertion that a person authorized this exact
-// subscription. From and To are full installation identities, never patterns.
+// Approval is the host's assertion that this exact subscription is
+// authorized. From and To are full installation identities, never patterns.
 type Approval struct {
 	From     string `json:"from"`
 	Resource string `json:"resource"`
@@ -54,7 +54,7 @@ func (t *Table) ReplaceApprovals(approved []Approval) error {
 // discard queued messages before releasing the lock.
 func (t *Table) revokeLocked(a Approval) {
 	delete(t.approved, a)
-	if dst := t.apps[a.To]; dst != nil {
+	if dst := t.spaces[a.To]; dst != nil {
 		for s := range dst.sessions {
 			if slices.ContainsFunc(s.names, func(b binding) bool { return b.From == a.From && b.Resource == a.Resource }) {
 				s.closeLocked(ErrDenied)

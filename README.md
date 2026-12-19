@@ -6,26 +6,28 @@ indre is the mechanism that [ytre](https://github.com/matapao/ytre), the shell f
 
 | Part | What it does |
 | --- | --- |
-| [port](port/README.md) | Bounded queues and ordered delivery inside a process |
+| [port](port/README.md) | The frame that moves inside a process, and the bounded queue it waits in |
 | [wire](wire/README.md) | Many flow-controlled streams on one socket |
 | [group](group/README.md) | Who gets a message, and the sender's authenticated identity |
 | [mount](mount/README.md) | Names for each installation, with limits and approved imports |
-| [transport](transport/README.md) | Streams over NATS, gateway routes, the pinned control channel and the pairing page |
-| [local](local/README.md) | A NATS server inside the process, for private Wi-Fi and a link to a hub |
+| [transport](transport/README.md) | Streams over NATS, gateway routes and the pinned control channel |
+| [x/reach](x/reach/README.md) | A program's own HTTP connections, out and in, with the same guards on each |
+| [x/local](x/local/README.md) | A NATS server inside the process, for private Wi-Fi and a link to a hub |
+| [x/pipe](x/pipe/README.md) | Two ports joined inside a process, with a rule for when one is full |
 
-Every package is incubating: its Go API can change with any commit until the module has a version. What travels between machines is published and stays compatible: `indre.wires.v1`, the stream subjects and headers, the gateway's names and the pairing link.
+The packages under `x/` are incubating: they can change or go with any commit. The others carry ytre, and their Go API can change too while the module has no version. What travels between machines is published and stays compatible: `indre.wires.v1`, the stream subjects and headers, and the gateway's names.
 
-Nothing here opens a socket until the host asks for it. indre never imports ytre. Everything builds without cgo, for amd64 and arm64.
+Nothing here opens a socket until the host asks for it. TLS 1.2 is the oldest version any connection accepts. indre never imports ytre. Everything builds without cgo, for amd64 and arm64, on Linux, macOS and Windows.
 
 ## Checks
 
-Use the Go version in `go.mod`, Node.js 26 and golangci-lint v2. No npm packages are required.
+Use the Go version in `go.mod` and golangci-lint v2.
 
 ```sh
 gofmt -l .                         # expect no output
 go vet ./... && GOOS=windows go vet ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
 golangci-lint run
 go test -race -shuffle=on -count=1 ./...
 go mod tidy -diff
-node --test transport/pair.test.mjs
 ```

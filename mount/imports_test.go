@@ -193,7 +193,7 @@ func TestImportBudget(t *testing.T) {
 		var table Table
 		permit(t, &table, Approval{"a", "x", "b"}, Approval{"a", "x", "c"})
 		source := bindSession(t, &table, "a", Binding{Name: "x", Export: true})
-		bindings := make([]Binding, appWires)
+		bindings := make([]Binding, ownWires)
 		for i := range bindings {
 			bindings[i] = Binding{Name: "local", From: "a", Resource: "x"}
 		}
@@ -201,10 +201,10 @@ func TestImportBudget(t *testing.T) {
 		fast := bindSession(t, &table, "c", bindings[0])
 		for range 64 {
 			publish(t, source, 1, "x")
-			if len(busy.In()) != appWires {
+			if len(busy.In()) != ownWires {
 				t.Fatal("partial fanout")
 			}
-			for range appWires {
+			for range ownWires {
 				<-busy.In()
 			}
 			received(t, fast, "x", 1)

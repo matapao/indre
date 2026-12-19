@@ -58,9 +58,9 @@ func Message(e event.Event, source, kind string, from int) event.Event {
 type Limit int
 
 const (
-	Connection  Limit = 1
-	Application Limit = 4
-	Host        Limit = 16
+	Connection   Limit = 1
+	Installation Limit = 4
+	Host         Limit = 16
 )
 
 // Allows checks the totals after a delivery. The first two counters are per

@@ -1,17 +1,13 @@
-// Package port joins ordered, bounded streams of frames inside a process.
-package port
+// Package pipe joins two ends of a stream of frames inside a process.
+package pipe
 
 import (
 	"context"
 	"errors"
 	"sync"
-)
 
-// Frame is opaque to the pipe. Senders must leave Bytes unchanged after sending.
-type Frame struct {
-	Bytes []byte
-	Flags byte
-}
+	"github.com/matapao/indre/port"
+)
 
 // Policy determines what Pipe does when an output queue is full.
 type Policy uint8
@@ -19,25 +15,22 @@ type Policy uint8
 const (
 	Block      Policy = iota // wait for space or cancellation
 	DropOldest               // make room for the newest frame
-	Fail                     // stop both directions with ErrFull
+	Fail                     // stop both directions with port.ErrFull
 )
 
-// ErrFull ends a pipe when a Fail output has no room for its next frame.
-var ErrFull = errors.New("port: output queue full")
-
-var errClean = errors.New("port: ended cleanly")
+var errClean = errors.New("pipe: ended cleanly")
 
 // Port is one side of a pipe. Its producer owns In. Pipe is the only sender
 // to Out and closes it on return. A literal Port uses Block and may supply
 // Done and Err from a transport that manages its own lifetime.
 type Port struct {
-	In   <-chan Frame
-	Out  chan<- Frame
+	In   <-chan port.Frame
+	Out  chan<- port.Frame
 	Done <-chan struct{}
 	Err  func() error
 
 	policy Policy
-	queue  <-chan Frame
+	queue  <-chan port.Frame
 	end    context.CancelCauseFunc
 }
 
@@ -45,7 +38,7 @@ type Port struct {
 // Cancel ctx to interrupt even a blocked write.
 // Done closes on cancellation or when either end of the pipe finishes.
 // Err then reports the cause, or nil for a clean end of input.
-func New(ctx context.Context, in <-chan Frame, out chan Frame, policy Policy) Port {
+func New(ctx context.Context, in <-chan port.Frame, out chan port.Frame, policy Policy) Port {
 	ctx, end := context.WithCancelCause(ctx)
 	return Port{
 		In: in, Out: out, Done: ctx.Done(), policy: policy, queue: out, end: end,
@@ -90,12 +83,12 @@ func Pipe(a, b Port) error {
 
 func join(a, b Port) error {
 	if a.Out == nil || b.Out == nil || a.Out == b.Out {
-		return errors.New("port: two distinct outputs required")
+		return errors.New("pipe: two distinct outputs required")
 	}
 	// Check both ends before consuming any input.
 	for _, p := range []Port{a, b} {
 		if p.In == nil || p.policy > Fail || p.policy == DropOldest && cap(p.Out) == 0 {
-			return errors.New("port: invalid input or queue policy")
+			return errors.New("pipe: invalid input or queue policy")
 		}
 		select {
 		case <-p.Done:
@@ -123,7 +116,7 @@ func join(a, b Port) error {
 
 func forward(stop <-chan struct{}, src, dst Port) error {
 	for {
-		var f Frame
+		var f port.Frame
 		var ok bool
 		select {
 		case <-stop:
@@ -142,7 +135,7 @@ func forward(stop <-chan struct{}, src, dst Port) error {
 			default:
 			}
 			if dst.policy == Fail {
-				return ErrFull
+				return port.ErrFull
 			}
 			// A consumer may already have freed the slot.
 			select {

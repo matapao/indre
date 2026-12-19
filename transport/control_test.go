@@ -130,7 +130,7 @@ func testControlChannel(t *testing.T, mutual bool) {
 	control := edge(gateway)
 	dataEdge := edge(GatewayConf{Zone: "d.zone.test", ConnZone: "c.zone.test"}) // misconfigured to the control zone
 
-	post := func(at string, h2 bool) (string, error) {
+	post := func(at string, h2 bool) (int, string, error) {
 		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: public, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: h2,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "tcp", at)
@@ -143,22 +143,23 @@ func testControlChannel(t *testing.T, mutual bool) {
 		req, _ := http.NewRequestWithContext(context.Background(), "POST", "https://"+name+"/mcp", strings.NewReader("Bearer secret-token deploy_app"))
 		res, err := client.Do(req)
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		defer func() { _ = res.Body.Close() }()
 		b, err := io.ReadAll(res.Body)
-		return string(b), err
+		return res.StatusCode, string(b), err
 	}
 	for _, h2 := range []bool{false, true} { // HTTP/1.1 alone: a chat's connection serves its own name
-		if body, err := post(control, h2); err != nil || body != "HTTP/1.1 "+name+" got Bearer secret-token deploy_app" {
+		if _, body, err := post(control, h2); err != nil || body != "HTTP/1.1 "+name+" got Bearer secret-token deploy_app" {
 			t.Fatalf("the connector at the control edge (h2 %v): %q %v", h2, body, err)
 		}
 	}
 	if mutual {
 		for _, cert := range []*tls.Certificate{nil, other} {
 			gateway.ClientCertificate = cert
-			if _, err := post(edge(gateway), false); err == nil {
-				t.Fatal("an unauthenticated gateway reached the host")
+			// TLS 1.3 lets the gateway finish before the host refuses its certificate.
+			if status, body, err := post(edge(gateway), false); err == nil && status != http.StatusBadGateway {
+				t.Fatalf("an unauthenticated gateway reached the host: %d %q", status, body)
 			}
 		}
 	}
@@ -171,14 +172,14 @@ func testControlChannel(t *testing.T, mutual bool) {
 	if leaked {
 		t.Fatal("the hub read the connector's traffic, or heard none of it")
 	}
-	if _, err := post(dataEdge, false); err == nil {
+	if _, _, err := post(dataEdge, false); err == nil {
 		t.Fatal("a data edge reached the connector")
 	}
 	mu.Lock()
 	answer = other // a host, or the hub standing in for it, with any other key
 	mu.Unlock()
-	if body, err := post(control, false); err == nil {
-		t.Fatalf("a host whose key isn't the name's was reached: %q", body)
+	if status, body, err := post(control, false); err != nil || status != http.StatusBadGateway {
+		t.Fatalf("a host whose key isn't the name's: %d %q %v", status, body, err)
 	}
 	if !strings.HasPrefix(name, strings.ToLower(name[:randLen])) || !ValidName(name) {
 		t.Fatal("not a name")

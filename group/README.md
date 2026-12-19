@@ -2,7 +2,7 @@
 
 Picks who gets a message in a group, and stamps it with the identity the host authenticated.
 
-`Members.Send` delivers to everyone but the sender, to the leader or to one numbered member. `Message` clones an event and replaces its type, source and sender, so nothing a sender wrote about itself survives. `Limit` says how many frames and bytes a connection, an application and the whole host may use in a second, and how much may wait in their queues.
+`Members.Send` delivers to everyone but the sender, to the leader or to one numbered member. `Message` clones an event and replaces its type, source and sender, so nothing a sender wrote about itself survives. `Limit` says how many frames and bytes a connection, an installation and the whole host may use in a second, and how much may wait in their queues.
 
 **Promises.** A sender can't name itself as someone else, and can't answer on the server's behalf. A message to an absent member reaches nobody and is no error. Each limit is a fixed multiple of a single connection's.
 

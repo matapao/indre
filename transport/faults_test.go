@@ -1,0 +1,306 @@
+package transport
+
+// What each end is told when the other, or the hub, isn't there (S3, S10).
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+)
+
+// gatewayFor serves conf on 127.0.0.1 until stop, which waits for it to return.
+func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string, stop func()) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = Gateway(ctx, ln, nc, conf); close(done) }()
+	stop = func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the gateway didn't return")
+		}
+	}
+	t.Cleanup(stop)
+	return ln.Addr().String(), stop
+}
+
+// getVia asks for name at address, over TLS that trusts pool.
+func getVia(t *testing.T, address, name string, pool *x509.CertPool) (int, error) {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		},
+	}}
+	defer client.CloseIdleConnections()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+name+"/", nil)
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	return res.StatusCode, res.Body.Close()
+}
+
+func TestGatewaySaysWhatHappened(t *testing.T) {
+	const zone = "c.example"
+	connect := hub(t)
+	host := connect()
+	if _, err := host.Subscribe("control.h2h2h2h2.open", func(m *nats.Msg) { _ = m.Respond([]byte("no")) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	cert, pool := selfSigned(t, "*."+zone)
+	address, _ := gatewayFor(t, connect(), GatewayConf{Control: true, ConnZone: zone,
+		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
+	for host, want := range map[string]int{"h1h1h1h1": http.StatusServiceUnavailable, "h2h2h2h2": http.StatusBadGateway} {
+		if got, err := getVia(t, address, NewName(host, zone), pool); err != nil || got != want {
+			t.Errorf("%s: got %d %v, want %d", host, got, err, want)
+		}
+	}
+	late := httptest.NewRecorder()
+	unopened(context.DeadlineExceeded).ServeHTTP(late, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	if late.Code != http.StatusGatewayTimeout {
+		t.Errorf("a host that doesn't answer in time: %d", late.Code)
+	}
+}
+
+func TestGatewayAnswersItsOwnNames(t *testing.T) {
+	const own = "own.example"
+	cert, pool := selfSigned(t, own)
+	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })},
+		Cert:  func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
+	})
+	if got, err := getVia(t, address, own, pool); err != nil || got != http.StatusTeapot {
+		t.Errorf("got %d %v", got, err)
+	}
+}
+
+func TestDialErrors(t *testing.T) {
+	connect := hub(t)
+	gw, host := connect(), connect()
+	if _, err := host.Subscribe("tunnel.h2.open", func(m *nats.Msg) { _ = m.Respond([]byte(strings.Repeat("x", 5000))) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := Dial(ctx, gw, "h1", nil); !errors.Is(err, ErrNoHost) || !errors.Is(err, nats.ErrNoResponders) {
+		t.Errorf("nobody there: %v", err)
+	}
+	if _, err := Dial(ctx, gw, "h2", nil); !errors.Is(err, ErrRefused) || len(err.Error()) > 200 {
+		t.Errorf("refused, in few words: %v", err)
+	}
+}
+
+// A gateway that stops has ended every stream it carried before it returns.
+func TestGatewayWaitsForItsStreams(t *testing.T) {
+	const name = "fixed.example"
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	address, stop := gatewayFor(t, connect(), GatewayConf{Routes: map[string]string{name: "h1h1h1h1"}, Most: 1})
+	dial := func() net.Conn {
+		c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	dev := dial()
+	go func() {
+		_ = tls.Client(dev, &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12}).HandshakeContext(t.Context())
+	}()
+	if _, err := ln.Accept(); err != nil {
+		t.Fatal(err)
+	}
+	// One is all this gateway holds: the next is closed at once (I20).
+	second := dial()
+	_ = second.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := second.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("one connection too many was kept: %v", err)
+	}
+	stop()
+}
+
+func TestListenerEndsWithItsHub(t *testing.T) {
+	accepted := func(ln net.Listener) error {
+		t.Helper()
+		got := make(chan error, 1)
+		go func() { _, err := ln.Accept(); got <- err }()
+		select {
+		case err := <-got:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("the listener waits for a hub that is gone")
+			return nil
+		}
+	}
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Users: []*server.User{
+		{Username: "host", Password: "host", Permissions: &server.Permissions{Subscribe: &server.SubjectPermission{Allow: []string{"tunnel.h1.*", "tunnel.h1.*.up"}}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	t.Cleanup(s.Shutdown)
+	if !s.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats server not ready")
+	}
+	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	refused, err := Listen(nc, "h2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accepted(refused); !errors.Is(err, nats.ErrPermissionViolation) {
+		t.Errorf("the hub refused the subscription: %v", err)
+	}
+	allowed, err := Listen(nc, "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nc.Close()
+	if err := accepted(allowed); !errors.Is(err, nats.ErrConnectionClosed) {
+		t.Errorf("the client closed for good: %v", err)
+	}
+	if err := accepted(allowed); err == nil {
+		t.Error("an ended listener accepted again")
+	}
+}
+
+// Whatever TLS settings a caller brings, the hub's connection keeps the floor (S9).
+func TestHubFloor(t *testing.T) {
+	apply := func(opts ...nats.Option) (nats.Options, error) {
+		o := nats.GetDefaultOptions()
+		for _, opt := range append(opts, hubTLS) {
+			if err := opt(&o); err != nil {
+				return o, err
+			}
+		}
+		return o, nil
+	}
+	pool := x509.NewCertPool()
+	for name, opts := range map[string][]nats.Option{
+		"none": nil,
+		"old":  {nats.Secure(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS10})}, //nolint:gosec // the floor under test
+		"new":  {nats.Secure(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13})},
+	} {
+		o, err := apply(opts...)
+		if err != nil || !o.Secure || o.TLSConfig.MinVersion < tls.VersionTLS12 {
+			t.Errorf("%s: %v, %+v", name, err, o.TLSConfig)
+		}
+		if opts != nil && o.TLSConfig.RootCAs != pool {
+			t.Errorf("%s: lost the caller's roots", name)
+		}
+	}
+	if _, err := apply(nats.Secure(&tls.Config{InsecureSkipVerify: true})); err == nil { //nolint:gosec // refused, which is the test
+		t.Error("an unverified hub was accepted")
+	}
+}
+
+func pemOf(t *testing.T, cert tls.Certificate) (certPEM, keyPEM []byte) {
+	t.Helper()
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})
+}
+
+// A renewed certificate is served within a minute, and half a renewal never is.
+func TestCertFilesRenew(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "cert"), filepath.Join(dir, "key")
+	write := func(cert tls.Certificate, key bool, at time.Time) {
+		t.Helper()
+		c, k := pemOf(t, cert)
+		if err := os.WriteFile(certFile, c, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if key {
+			if err := os.WriteFile(keyFile, k, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(certFile, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, _ := selfSigned(t, "first.example")
+	second, _ := selfSigned(t, "second.example")
+	start := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		get := CertFiles(certFile, keyFile)
+		if _, err := get(nil); err == nil {
+			t.Fatal("no certificate yet")
+		}
+		serves := func(want tls.Certificate) {
+			t.Helper()
+			c, err := get(nil)
+			if err != nil || string(c.Certificate[0]) != string(want.Certificate[0]) {
+				t.Fatalf("serves another certificate: %v", err)
+			}
+		}
+		write(first, true, start)
+		serves(first)
+		write(second, false, start.Add(time.Hour))
+		time.Sleep(time.Minute)
+		serves(first) // its key isn't there yet
+		write(second, true, start.Add(time.Hour))
+		serves(first)
+		time.Sleep(time.Minute)
+		serves(second)
+	})
+}
+
+func TestServeOneEndsWithItsContext(t *testing.T) {
+	dev, gw := net.Pipe()
+	t.Cleanup(func() { _ = dev.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { serveOne(ctx, gw, http.NotFoundHandler()); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still serving")
+	}
+	if _, err := dev.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the device wasn't told: %v", err)
+	}
+}

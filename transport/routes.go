@@ -8,7 +8,7 @@ type routeKind string
 const (
 	passTunnel routeKind = "pass " + dataChannel   // the host ends TLS
 	endTunnel  routeKind = "end " + dataChannel    // the gateway ends TLS
-	endLocal   routeKind = "end local"             // the gateway serves the trust page
+	endLocal   routeKind = "end local"             // the gateway answers itself
 	pinControl routeKind = "pin " + controlChannel // fresh TLS pinned to the name
 )
 
@@ -33,7 +33,7 @@ func (table nameTable) lookup(sni string) route {
 }
 
 // nameTable expands the flags once at startup. The first match wins, so
-// neither a public name nor the trust page can terminate a sealed name's TLS.
+// neither a public name nor a local one can terminate a sealed name's TLS.
 func (conf GatewayConf) nameTable() nameTable {
 	zone := func(suffix string, parse func(string, string) (string, bool)) func(string) (string, bool) {
 		return func(name string) (string, bool) {
@@ -49,8 +49,8 @@ func (conf GatewayConf) nameTable() nameTable {
 		host := conf.Routes[name]
 		return host, host != ""
 	}
-	pair := func(name string) (string, bool) {
-		return "", name != "" && name == conf.Pair
+	local := func(name string) (string, bool) {
+		return "", name != "" && conf.Local[name] != nil
 	}
 	edge := func(name string) (string, bool) {
 		host, ok := conf.Edge[name]
@@ -59,7 +59,7 @@ func (conf GatewayConf) nameTable() nameTable {
 	return nameTable{
 		{fixed, passTunnel},
 		{zone(conf.Zone, SealedHostOf), passTunnel},
-		{pair, endLocal},
+		{local, endLocal},
 		{edge, endTunnel},
 		{zone(conf.Zone, HostOf), endTunnel},
 		{connector, endTunnel},

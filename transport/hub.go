@@ -24,17 +24,35 @@ func CheckHub(address string) error {
 	return errors.New("the hub needs a tls:// address")
 }
 
-// ConnectHub has one transport policy for hosts, the gateway and enrollment.
+// ConnectHub has one transport policy for hosts, the gateway and enrollment:
+// TLS 1.2 or newer and a verified certificate, whatever TLS settings opts
+// bring, except to this computer. A subscription the hub refuses ends what
+// waits for it instead of staying silent.
 func ConnectHub(address string, opts ...nats.Option) (*nats.Conn, error) {
 	if err := CheckHub(address); err != nil {
 		return nil, err
 	}
 	// The client's default handler logs subject names, including stream IDs.
-	opts = append(opts, nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
+	all := []nats.Option{nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}), nats.PermissionErrOnSubscribe(true)}
+	all = append(all, opts...)
 	if strings.HasPrefix(address, "tls://") {
-		opts = append([]nats.Option{nats.Secure(&tls.Config{MinVersion: tls.VersionTLS12})}, opts...)
+		all = append(all, hubTLS)
 	} else {
-		opts = append(opts, nats.IgnoreDiscoveredServers())
+		all = append(all, nats.IgnoreDiscoveredServers())
 	}
-	return nats.Connect(address, opts...)
+	return nats.Connect(address, all...)
+}
+
+// hubTLS is the floor under the caller's own TLS settings, so it comes last.
+func hubTLS(o *nats.Options) error {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.TLSConfig != nil {
+		tc = o.TLSConfig.Clone()
+		tc.MinVersion = max(tc.MinVersion, tls.VersionTLS12)
+	}
+	if tc.InsecureSkipVerify {
+		return errors.New("the hub's certificate must be verified")
+	}
+	o.Secure, o.TLSConfig = true, tc
+	return nil
 }

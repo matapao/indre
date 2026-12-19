@@ -1,0 +1,175 @@
+// Package reach opens a program's own HTTP connections, out and in, with the
+// same guards on each: where it may go, the oldest TLS, deadlines and bounds.
+// The caller picks them, and can't forget one.
+package reach
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Where says which addresses a connection may go to. It is checked on the
+// address each connection is made to, after the name is looked up, so a name
+// can't point elsewhere in between.
+type Where int
+
+const (
+	// Public is the internet alone: nothing on this computer, on its networks
+	// or not routed on the internet.
+	Public Where = iota
+	// Computer is this computer alone.
+	Computer
+	// Anywhere is every address, and through the proxy the environment names.
+	Anywhere
+)
+
+// ErrWhere is an address outside what a connection may go to.
+var ErrWhere = errors.New("an address this connection may not go to")
+
+// Not routed on the internet, beyond what netip itself tells.
+var unrouted = prefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
+	"203.0.113.0/24", "224.0.0.0/3", "::/127", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "fc00::/7")
+
+// nat64 carries an IPv4 address in its last four bytes (RFC 6052).
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+func prefixes(list ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(list))
+	for i, p := range list {
+		out[i] = netip.MustParsePrefix(p)
+	}
+	return out
+}
+
+// Allows says whether a is one of w's addresses.
+func (w Where) Allows(a netip.Addr) bool {
+	a = a.Unmap()
+	switch {
+	case !a.IsValid():
+		return false
+	case w == Anywhere:
+		return true
+	case w == Computer:
+		return a.IsLoopback()
+	case w != Public:
+		return false
+	}
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	if a.IsLoopback() || a.IsPrivate() || a.IsUnspecified() || a.IsMulticast() || a.IsLinkLocalUnicast() {
+		return false
+	}
+	for _, p := range unrouted {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// connecting is how long a connection, and then its TLS, may take to open.
+const connecting = 10 * time.Second
+
+// Dial opens a connection to one of w's addresses, or fails with ErrWhere.
+func (w Where) Dial(ctx context.Context, network, address string) (net.Conn, error) {
+	d := net.Dialer{Timeout: connecting, Control: func(_, to string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(to)
+		if err != nil || !w.Allows(ap.Addr()) {
+			return ErrWhere
+		}
+		return nil
+	}}
+	return d.DialContext(ctx, network, address)
+}
+
+// Transport makes HTTP connections to w's addresses, over TLS 1.2 or newer
+// where the address asks for TLS. Its caller owns it, and closes its idle
+// connections.
+func (w Where) Transport() *http.Transport {
+	t := &http.Transport{DialContext: w.Dial, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: connecting, MaxResponseHeaderBytes: 256 << 10, MaxIdleConns: 32,
+		IdleConnTimeout: 90 * time.Second, ForceAttemptHTTP2: true}
+	if w == Anywhere { // a proxy connects by itself, so no other promise would hold through one
+		t.Proxy = http.ProxyFromEnvironment
+	}
+	return t
+}
+
+// Client asks with t, with one deadline for the whole answer. A redirect is
+// the answer, not an instruction: what follows one decides that itself.
+func Client(t http.RoundTripper, within time.Duration) *http.Client {
+	return &http.Client{Transport: t, Timeout: within, CheckRedirect: Stay}
+}
+
+// Stay follows no redirect.
+func Stay(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// Listen takes connections on address from those from allows, or from anyone
+// when it is nil, and at most most at once. Another is closed as it comes,
+// and answered nothing.
+func Listen(ctx context.Context, address string, most int, from func(netip.Addr) bool) (net.Listener, error) {
+	if most < 1 {
+		return nil, errors.New("a listener holds at least one connection")
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	return &door{Listener: ln, from: from, room: make(chan struct{}, most)}, nil
+}
+
+type door struct {
+	net.Listener
+	from func(netip.Addr) bool
+	room chan struct{}
+}
+
+func (d *door) Accept() (net.Conn, error) {
+	for {
+		c, err := d.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		tcp, isTCP := c.(*net.TCPConn)
+		peer, known := c.RemoteAddr().(*net.TCPAddr)
+		if !isTCP || !known || d.from != nil && !d.from(peer.AddrPort().Addr().Unmap().WithZone("")) {
+			_ = c.Close()
+			continue
+		}
+		select {
+		case d.room <- struct{}{}:
+			return &Visit{TCPConn: tcp, leave: sync.OnceFunc(func() { <-d.room })}, nil
+		default:
+			_ = c.Close()
+		}
+	}
+}
+
+// Visit is a connection a listener took. It holds its place until it closes.
+type Visit struct {
+	*net.TCPConn
+	leave func()
+}
+
+// Close ends the connection and gives its place to the next.
+func (v *Visit) Close() error {
+	defer v.leave()
+	return v.TCPConn.Close()
+}
+
+// Server answers with h, giving up on a request whose head takes 30 seconds
+// and a connection idle for two minutes. A body and an answer may take as
+// long as h lets them.
+func Server(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+		MaxHeaderBytes: 256 << 10}
+}

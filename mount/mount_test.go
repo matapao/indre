@@ -98,7 +98,7 @@ func TestBoundNamesOnly(t *testing.T) {
 	if _, err := table.Open("app", nil); !errors.Is(err, ErrName) {
 		t.Error("empty binding set")
 	}
-	if len(table.apps) != 0 || table.wires != 0 || table.sessions != 0 {
+	if len(table.spaces) != 0 || table.wires != 0 || table.sessions != 0 {
 		t.Fatal("partial admission")
 	}
 	s := open(t, &table, "app", "exact_name-2", "*", ">")
@@ -122,7 +122,7 @@ func TestBoundNamesOnly(t *testing.T) {
 
 func TestOneFanoutFits(t *testing.T) {
 	var table Table
-	names := make([]string, appWires)
+	names := make([]string, ownWires)
 	names[0] = "subject"
 	for i := 1; i < len(names); i++ {
 		names[i] = ">"
@@ -133,7 +133,7 @@ func TestOneFanoutFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ids []uint32
-	for id := uint32(2); id <= appWires; id++ {
+	for id := uint32(2); id <= ownWires; id++ {
 		ids = append(ids, id)
 	}
 	received(t, s, payload, ids...)
@@ -190,8 +190,8 @@ func TestAdmissionLimits(t *testing.T) {
 		name               string
 		count, perApp, all int
 	}{
-		{"sessions", 1, appSessions, totalSessions},
-		{"wires", appWires, 1, totalWires / appWires},
+		{"sessions", 1, ownSessions, totalSessions},
+		{"wires", ownWires, 1, totalWires / ownWires},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var table Table
@@ -207,7 +207,7 @@ func TestAdmissionLimits(t *testing.T) {
 				}
 				if i+1 == tc.perApp {
 					if _, err := table.Open("0", []string{"extra"}); !errors.Is(err, ErrLimit) {
-						t.Fatal("app quota")
+						t.Fatal("installation quota")
 					}
 				}
 			}
@@ -219,7 +219,7 @@ func TestAdmissionLimits(t *testing.T) {
 			ended(t, first, nil)
 			open(t, &table, "0", names...)
 			table.Close()
-			if len(table.apps) != 0 || table.wires != 0 || table.sessions != 0 {
+			if len(table.spaces) != 0 || table.wires != 0 || table.sessions != 0 {
 				t.Fatal("quota leaked")
 			}
 		})

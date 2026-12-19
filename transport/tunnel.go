@@ -2,15 +2,15 @@
 // both ends: a gateway opens a stream to a host, and the host takes it as a
 // connection of its listener (Listen). A stream is one of two kinds:
 //
-//   - a device's own TLS (Dial), for a fixed name whose certificate the host
+//   - a caller's own TLS (Dial), for a fixed name whose certificate the host
 //     holds: only the host ends it, and the gateway and the NATS server carry
 //     ciphertext;
-//   - what a device sent inside the TLS the gateway ended (DialName), for a
+//   - what a caller sent inside the TLS the gateway ended (DialName), for a
 //     random name under the gateway's zone: the host gets those bytes as they
-//     came, and the name the device asked for, and nothing else.
+//     came, and the name the caller asked for, and nothing else.
 //
 // Subjects, for a host named h and a stream s: the gateway asks tunnel.h.open
-// with s and either the stream's first bytes (the device's TLS hello, so the
+// with s and either the stream's first bytes (the caller's TLS hello, so the
 // host's answer comes with the open's, a round trip sooner) or "/" and the
 // name, then sends on tunnel.h.s.up, and hears on tunnel.h.s.down. An empty
 // message ends a direction. Peers can agree on sequence numbers and a bounded
@@ -20,6 +20,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -33,10 +34,17 @@ import (
 	"github.com/nats-io/nuid"
 )
 
+var (
+	// ErrNoHost is an opening to a host that isn't at the hub.
+	ErrNoHost = errors.New("no host at the hub by that name")
+	// ErrRefused is an opening the host answered with anything but ok.
+	ErrRefused = errors.New("the host refused the stream")
+)
+
 // chunk is the most a message carries: well within the server's payload.
 const chunk = 32 * 1024
 
-// addr is a tunnel's end, for net.Conn's addresses: the device's own is the
+// addr is a tunnel's end, for net.Conn's addresses: the caller's own is the
 // gateway's to know, never the host's.
 type addr string
 
@@ -310,7 +318,7 @@ func Dial(ctx context.Context, nc *nats.Conn, host string, first []byte) (net.Co
 	return dialOn(ctx, nc, dataChannel, host, first)
 }
 
-// DialName opens a stream to host for what a device sent inside a TLS the
+// DialName opens a stream to host for what a caller sent inside a TLS the
 // gateway ended, asking for name: the host gets the name with the open.
 func DialName(ctx context.Context, nc *nats.Conn, host, name string) (net.Conn, error) {
 	if !ValidName(name) {
@@ -354,7 +362,11 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	res, err := nc.RequestMsgWithContext(ctx, request)
 	if err == nil && string(res.Data) != "ok" {
 		_ = in.Unsubscribe()
-		return nil, errors.New("host refused: " + string(res.Data))
+		return nil, fmt.Errorf("%w: %.100q", ErrRefused, res.Data)
+	}
+	if errors.Is(err, nats.ErrNoResponders) {
+		_ = in.Unsubscribe()
+		return nil, fmt.Errorf("%w: %w", ErrNoHost, err)
 	}
 	var c *conn
 	if err == nil {
@@ -370,6 +382,10 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	return c, nil
 }
 
+// opens is how many openings may wait for a host that is slow to take them.
+// One more is lost, and its gateway is told nothing until its own deadline.
+const opens = 1024
+
 // Listener is a host's end: each stream a gateway opens is a connection.
 type Listener struct {
 	nc      *nats.Conn
@@ -379,9 +395,12 @@ type Listener struct {
 	conns   chan net.Conn
 	done    chan struct{}
 	once    sync.Once
+	err     error // why it ended, set before done closes
 }
 
-// Listen takes the streams gateways open to host.
+// Listen takes the streams gateways open to host. Accept ends with the reason
+// when the hub refuses the subscription or nc is closed for good. While nc
+// reconnects it waits.
 func Listen(nc *nats.Conn, host string) (*Listener, error) {
 	return listenOn(nc, dataChannel, host)
 }
@@ -392,15 +411,36 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 	}
 	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn), done: make(chan struct{})}
 	open, _, _ := subjects(channel, host)
-	sub, err := nc.Subscribe(open, l.opened)
+	sub, err := nc.SubscribeSync(open)
 	if err != nil {
+		return nil, err
+	}
+	if err := sub.SetPendingLimits(opens, opens*chunk); err != nil {
+		_ = sub.Unsubscribe()
 		return nil, err
 	}
 	l.open = sub
 	// Once the server has it an open comes; while the hub is away, the client
 	// subscribes again as it reconnects.
-	_ = nc.Flush()
+	if nc.IsConnected() {
+		_ = nc.Flush()
+	}
+	go l.take()
 	return l, nil
+}
+
+// take runs until the subscription or the client ends.
+func (l *Listener) take() {
+	for {
+		m, err := l.open.NextMsgWithContext(context.Background())
+		switch {
+		case err == nil:
+			l.opened(m)
+		case !errors.Is(err, nats.ErrSlowConsumer): // that one lost openings, and the next is as good as any
+			l.end(err)
+			return
+		}
+	}
 }
 
 func (l *Listener) opened(m *nats.Msg) {
@@ -449,16 +489,21 @@ func (l *Listener) Accept() (net.Conn, error) {
 	case c := <-l.conns:
 		return c, nil
 	case <-l.done:
-		return nil, net.ErrClosed
+		return nil, l.err
 	}
 }
 
 func (l *Listener) Close() error {
+	l.end(net.ErrClosed)
+	return nil
+}
+
+func (l *Listener) end(err error) {
 	l.once.Do(func() {
+		l.err = err
 		close(l.done)
 		_ = l.open.Unsubscribe()
 	})
-	return nil
 }
 
 func (l *Listener) Addr() net.Addr { return addr(l.channel + "." + l.host) }

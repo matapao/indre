@@ -1,4 +1,4 @@
-package port_test
+package pipe_test
 
 import (
 	"context"
@@ -7,15 +7,16 @@ import (
 	"testing/synctest"
 
 	"github.com/matapao/indre/port"
+	"github.com/matapao/indre/x/pipe"
 )
 
-func running(a, b port.Port) <-chan error {
+func running(a, b pipe.Port) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- port.Pipe(a, b) }()
+	go func() { done <- pipe.Pipe(a, b) }()
 	return done
 }
 
-func ended(t *testing.T, want error, ports ...port.Port) {
+func ended(t *testing.T, want error, ports ...pipe.Port) {
 	t.Helper()
 	for _, p := range ports {
 		select {
@@ -33,8 +34,8 @@ func TestPipeOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inA, outA := make(chan port.Frame), make(chan port.Frame)
 		inB, outB := make(chan port.Frame), make(chan port.Frame)
-		a := port.New(t.Context(), inA, outA, port.Block)
-		b := port.New(t.Context(), inB, outB, port.Block)
+		a := pipe.New(t.Context(), inA, outA, pipe.Block)
+		b := pipe.New(t.Context(), inB, outB, pipe.Block)
 		done := running(a, b)
 		for i := byte(1); i <= 3; i++ {
 			inA <- port.Frame{Bytes: []byte{'a', i}, Flags: i}
@@ -65,8 +66,8 @@ func TestPipeCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		inA, outA := make(chan port.Frame), make(chan port.Frame)
 		inB, outB := make(chan port.Frame), make(chan port.Frame)
-		a := port.New(t.Context(), inA, outA, port.Block)
-		b := port.New(ctx, inB, outB, port.Block)
+		a := pipe.New(t.Context(), inA, outA, pipe.Block)
+		b := pipe.New(ctx, inB, outB, pipe.Block)
 		done := running(a, b)
 		inA <- port.Frame{}
 		inB <- port.Frame{Flags: 1}
@@ -92,22 +93,22 @@ func TestPipeCancellation(t *testing.T) {
 func TestFullQueue(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		policy port.Policy
+		policy pipe.Policy
 		first  byte
 		err    error
 	}{
-		{"latest", port.DropOldest, 2, nil},
-		{"reliable", port.Fail, 1, port.ErrFull},
+		{"latest", pipe.DropOldest, 2, nil},
+		{"reliable", pipe.Fail, 1, port.ErrFull},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in, out := make(chan port.Frame, 3), make(chan port.Frame, 2)
-			a := port.New(t.Context(), in, make(chan port.Frame), port.Block)
-			b := port.New(t.Context(), make(chan port.Frame), out, tt.policy)
+			a := pipe.New(t.Context(), in, make(chan port.Frame), pipe.Block)
+			b := pipe.New(t.Context(), make(chan port.Frame), out, tt.policy)
 			for i := byte(1); i <= 3; i++ {
 				in <- port.Frame{Flags: i}
 			}
 			close(in)
-			if err := port.Pipe(a, b); !errors.Is(err, tt.err) {
+			if err := pipe.Pipe(a, b); !errors.Is(err, tt.err) {
 				t.Fatalf("pipe cause = %v, want %v", err, tt.err)
 			}
 			ended(t, tt.err, a, b)
@@ -123,9 +124,9 @@ func TestEndedTransport(t *testing.T) {
 	cancel()
 	in, out := make(chan port.Frame, 1), make(chan port.Frame, 1)
 	in <- port.Frame{}
-	a := port.Port{In: in, Out: make(chan port.Frame), Done: ctx.Done(), Err: ctx.Err}
-	b := port.New(t.Context(), make(chan port.Frame), out, port.Block)
-	if err := port.Pipe(a, b); !errors.Is(err, context.Canceled) {
+	a := pipe.Port{In: in, Out: make(chan port.Frame), Done: ctx.Done(), Err: ctx.Err}
+	b := pipe.New(t.Context(), make(chan port.Frame), out, pipe.Block)
+	if err := pipe.Pipe(a, b); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	ended(t, context.Canceled, a, b)
@@ -137,13 +138,13 @@ func TestEndedTransport(t *testing.T) {
 func TestInvalidQueueEndsBothPorts(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		outA, outB := make(chan port.Frame), make(chan port.Frame)
-		policy := port.DropOldest
+		policy := pipe.DropOldest
 		if shared {
-			outB, policy = outA, port.Block
+			outB, policy = outA, pipe.Block
 		}
-		a := port.New(t.Context(), make(chan port.Frame), outA, port.Block)
-		b := port.New(t.Context(), make(chan port.Frame), outB, policy)
-		err := port.Pipe(a, b)
+		a := pipe.New(t.Context(), make(chan port.Frame), outA, pipe.Block)
+		b := pipe.New(t.Context(), make(chan port.Frame), outB, policy)
+		err := pipe.Pipe(a, b)
 		if err == nil {
 			t.Fatal("accepted an invalid queue")
 		}

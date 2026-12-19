@@ -49,11 +49,11 @@ func hub(t *testing.T) (*server.Server, *nats.Conn, Leaf) {
 func TestEmbeddedLeaf(t *testing.T) {
 	h, peer, leaf := hub(t)
 	cert, roots := identity(t)
-	device, issuers := identity(t)
-	leaf.Certificate, leaf.DeviceRoots = cert, issuers
+	own, issuers := identity(t)
+	leaf.Certificate, leaf.PeerRoots = cert, issuers
 	for _, remove := range []func(*Leaf){
 		func(l *Leaf) { l.HubRoots = nil }, func(l *Leaf) { l.Password = "" },
-		func(l *Leaf) { l.Certificate = tls.Certificate{} }, func(l *Leaf) { l.DeviceRoots = nil },
+		func(l *Leaf) { l.Certificate = tls.Certificate{} }, func(l *Leaf) { l.PeerRoots = nil },
 	} {
 		bad := leaf
 		remove(&bad)
@@ -62,7 +62,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 		}
 	}
 	wireless, wifiRoots := identity(t)
-	w := &WiFi{Address: netip.MustParseAddrPort("192.168.1.2:4222"), Certificate: wireless, DevicePassword: rand.Text()}
+	w := &WiFi{Address: netip.MustParseAddrPort("192.168.1.2:4222"), Certificate: wireless, Password: rand.Text()}
 	b := wifiBroker(t, Config{Host: host, WiFi: w, Leaf: &leaf})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -77,9 +77,9 @@ func TestEmbeddedLeaf(t *testing.T) {
 	check(t, err)
 	check(t, peer.FlushWithContext(ctx))
 
-	// Watch all subjects the paired device can read. Identical names across
+	// Watch all subjects the peer can read. Identical names across
 	// the three accounts must never expose another account's traffic.
-	wifi, err := nats.Connect(b.server.ClientURL(), nats.TLSHandshakeFirst(), nats.NoReconnect(), nats.UserInfo("device", w.DevicePassword),
+	wifi, err := nats.Connect(b.server.ClientURL(), nats.TLSHandshakeFirst(), nats.NoReconnect(), nats.UserInfo("peer", w.Password),
 		nats.Secure(&tls.Config{RootCAs: wifiRoots, ServerName: name, MinVersion: tls.VersionTLS13}))
 	check(t, err)
 	t.Cleanup(wifi.Close)
@@ -94,7 +94,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	exchange(t, b.Local(), c)
 	c, err = transport.Dial(ctx, peer, host, nil)
 	check(t, err)
-	client := &tls.Config{RootCAs: roots, ServerName: name, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{device}}
+	client := &tls.Config{RootCAs: roots, ServerName: name, MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{own}}
 	exchange(t, b.Leaf(), tls.Client(c, client))
 	check(t, peer.Publish("test.barrier", nil))
 	opens, seen := 0, 0
@@ -119,7 +119,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	}
 	check(t, wifi.FlushWithContext(ctx))
 	if len(observed) != 0 {
-		t.Fatal("paired Wi-Fi device saw another account")
+		t.Fatal("Wi-Fi peer saw another account")
 	}
 	c, err = transport.Dial(ctx, wifi, host, nil)
 	check(t, err)
@@ -128,7 +128,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 		t.Fatal("Wi-Fi observer missed its own traffic")
 	}
 
-	// Access to the hub alone does not authenticate a device at the host.
+	// Access to the hub alone does not authenticate a peer at the host.
 	c, err = transport.Dial(ctx, peer, host, nil)
 	check(t, err)
 	defer func() { _ = c.Close() }()
@@ -144,7 +144,7 @@ func TestEmbeddedLeaf(t *testing.T) {
 	}()
 	serverTLS, ok := serverSide.(*tls.Conn)
 	if !ok || serverTLS.HandshakeContext(ctx) == nil || ctx.Err() != nil {
-		t.Fatal("device certificate was not required")
+		t.Fatal("peer certificate was not required")
 	}
 	<-done
 }

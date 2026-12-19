@@ -36,7 +36,7 @@ func HostOf(name, zone string) (string, bool) {
 	return host, ValidHost(host)
 }
 
-// ValidName is a name a device may ask for: lower-case letters, digits, dots
+// ValidName is a name a caller may ask for: lower-case letters, digits, dots
 // and hyphens, as DNS has them, at most 253.
 func ValidName(n string) bool {
 	if n == "" || len(n) > 253 || n[0] == '.' || n[len(n)-1] == '.' {

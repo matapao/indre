@@ -61,7 +61,7 @@ func TestSender(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
-	for limit, scale := range map[Limit]int{Connection: 1, Application: 4, Host: 16} {
+	for limit, scale := range map[Limit]int{Connection: 1, Installation: 4, Host: 16} {
 		frames, size, queue := 2048*scale, 16<<20*scale, 8<<20*scale
 		if !limit.Allows(frames, size, queue) || !limit.Allows(0, 0, 0) ||
 			limit.Allows(frames+1, 0, 0) || limit.Allows(0, size+1, 0) || limit.Allows(0, 0, queue+1) ||

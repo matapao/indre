@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +15,7 @@ func TestGatewayRoutes(t *testing.T) {
 		host       = "h3h3h3h3"
 		fixed      = "fixed.example"
 		public     = "public.example"
-		pair       = "pair.example"
+		local      = "local.example"
 		zone       = "d.example"
 		connectors = "c.example"
 	)
@@ -24,7 +25,7 @@ func TestGatewayRoutes(t *testing.T) {
 	conf := GatewayConf{
 		Routes: map[string]string{fixed: "h1h1h1h1"},
 		Edge:   map[string]string{public: "h2h2h2h2"},
-		Zone:   zone, Pair: pair, ConnZone: connectors,
+		Zone:   zone, Local: map[string]http.Handler{local: http.NotFoundHandler()}, ConnZone: connectors,
 	}
 	// Even a control edge given data flags by a caller outside the CLI must
 	// have no fallback to them or to legacy connector channels.
@@ -41,7 +42,7 @@ func TestGatewayRoutes(t *testing.T) {
 		{"fixed", data, fixed, passTunnel, "h1h1h1h1"},
 		{"sealed", data, sealed, passTunnel, host},
 		{"public", data, public, endTunnel, "h2h2h2h2"},
-		{"trust page", data, pair, endLocal, ""},
+		{"the gateway's own", data, local, endLocal, ""},
 		{"old device", data, legacy, endTunnel, host},
 		{"old connector", data, connector, endTunnel, host},
 		{"pinned connector", control, connector, pinControl, host},
@@ -51,7 +52,7 @@ func TestGatewayRoutes(t *testing.T) {
 		{"sealed connector", data, NewSealedName(host, connectors), "", ""},
 		{"no fixed on control", control, fixed, "", ""},
 		{"no public on control", control, public, "", ""},
-		{"no pair on control", control, pair, "", ""},
+		{"no local on control", control, local, "", ""},
 		{"no device on control", control, legacy, "", ""},
 		{"no sealed on control", control, sealed, "", ""},
 		{"no sealed connector on control", control, NewSealedName(host, connectors), "", ""},
@@ -74,17 +75,17 @@ func TestGatewayRoutePrecedence(t *testing.T) {
 	sealed := NewSealedName(host, zone)
 	legacy := NewName(host, zone)
 	for _, tc := range []struct {
-		desc, name, fixed, pair string
-		want                    routeKind
-		host                    string
+		desc, name, fixed, local string
+		want                     routeKind
+		host                     string
 	}{
 		{"fixed before all", sealed, sealed, sealed, passTunnel, "h1h1h1h1"},
-		{"sealed before pairing and edge", sealed, "", sealed, passTunnel, host},
-		{"pairing before edge and zone", legacy, "", legacy, endLocal, ""},
+		{"sealed before local and edge", sealed, "", sealed, passTunnel, host},
+		{"local before edge and zone", legacy, "", legacy, endLocal, ""},
 		{"edge before zone", legacy, "", "", endTunnel, "h2h2h2h2"},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			conf := GatewayConf{Zone: zone, Pair: tc.pair, Edge: map[string]string{tc.name: "h2h2h2h2"}}
+			conf := GatewayConf{Zone: zone, Local: map[string]http.Handler{tc.local: http.NotFoundHandler()}, Edge: map[string]string{tc.name: "h2h2h2h2"}}
 			if tc.fixed != "" {
 				conf.Routes = map[string]string{tc.fixed: "h1h1h1h1"}
 			}

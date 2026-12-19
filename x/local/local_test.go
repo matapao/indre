@@ -118,7 +118,7 @@ func wifiBroker(t *testing.T, cfg Config) *Broker {
 
 func TestWiFi(t *testing.T) {
 	cert, roots := identity(t)
-	w := &WiFi{Certificate: cert, DevicePassword: rand.Text()}
+	w := &WiFi{Certificate: cert, Password: rand.Text()}
 	cfg := Config{Host: host, WiFi: w}
 	for _, addr := range []string{"0.0.0.0:4222", "[::]:4222", "203.0.113.2:4222", "10.0.0.1:0", "[::ffff:10.0.0.1]:4222"} {
 		w.Address = netip.MustParseAddrPort(addr)
@@ -127,7 +127,7 @@ func TestWiFi(t *testing.T) {
 		}
 	}
 	w.Address = netip.MustParseAddrPort("192.168.1.2:4222")
-	for _, bad := range []WiFi{{Address: w.Address, Certificate: cert}, {Address: w.Address, DevicePassword: w.DevicePassword}} {
+	for _, bad := range []WiFi{{Address: w.Address, Certificate: cert}, {Address: w.Address, Password: w.Password}} {
 		if _, err := options(Config{Host: host, WiFi: &bad}); err == nil {
 			t.Fatal("accepted missing TLS or pairing credential")
 		}
@@ -145,15 +145,15 @@ func TestWiFi(t *testing.T) {
 			t.Fatal("in-process role was available on the network")
 		}
 	}
-	if nc, err := connect("device", rand.Text(), roots); err == nil {
+	if nc, err := connect("peer", rand.Text(), roots); err == nil {
 		nc.Close()
-		t.Fatal("accepted an unpaired device")
+		t.Fatal("accepted an unknown peer")
 	}
-	if nc, err := connect("device", w.DevicePassword, x509.NewCertPool()); err == nil {
+	if nc, err := connect("peer", w.Password, x509.NewCertPool()); err == nil {
 		nc.Close()
 		t.Fatal("connected without server trust")
 	}
-	nc, err := connect("device", w.DevicePassword, roots)
+	nc, err := connect("peer", w.Password, roots)
 	check(t, err)
 	t.Cleanup(nc.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -174,7 +174,7 @@ func TestWiFi(t *testing.T) {
 				t.Fatal(err)
 			}
 		case <-ctx.Done():
-			t.Fatal("device permissions were too broad")
+			t.Fatal("peer permissions were too broad")
 		}
 	}
 }

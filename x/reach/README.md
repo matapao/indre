@@ -1,0 +1,19 @@
+# reach
+
+Opens a program's own HTTP connections, out and in, so the guards on them are written once. Incubating.
+
+**Out.** `Where` says which addresses a connection may go to: `Public` is the internet alone, `Computer` this computer alone, `Anywhere` both and the networks in between. It is checked on the address the connection is made to, after the name is looked up, so a name can't point somewhere else in the meantime. `Transport` adds TLS 1.2 as the oldest version, 10 seconds to connect and 10 for TLS, and bounds on headers and idle connections. `Client` adds one deadline for the whole answer and returns a redirect as the answer.
+
+**In.** `Listen` takes connections from the addresses its caller allows, up to a number its caller must give. Another is closed and answered nothing. `Server` bounds the time a request's head may take, its size, and how long a connection may be idle.
+
+**Promises**
+
+- A connection never reaches an address outside its `Where`, whatever the name, the redirect or the proxy says. Only `Anywhere`, which promises nothing about addresses, uses the proxy the environment names.
+- An IPv4 address inside an IPv6 one is judged by what it is inside.
+- No connection and no listener is without a bound. How much of an answer to read is the caller's, and how long a request's body and its answer may take is the handler's.
+
+**Relies on** its caller to choose where, how long and how many, and to close what it opened.
+
+**Doesn't** know what a request is for, decide whether it may be sent, or keep a record of it.
+
+**Proved by** `reach_test.go`: each range of addresses, a name that leads to this computer, an old TLS version, the proxy and a full listener.

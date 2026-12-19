@@ -1,5 +1,5 @@
 // Package mount binds wire IDs to local subjects. The host supplies the
-// authenticated installation separately from every name chosen by a page.
+// authenticated installation separately from every name its user chose.
 // A wildcard can only match other local subjects in that same installation.
 package mount
 
@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	appWires      = 128
+	ownWires      = 128 // one installation's
 	totalWires    = 1024
-	appSessions   = 16
+	ownSessions   = 16 // one installation's
 	totalSessions = 128
 	minQueue      = 8
 )
@@ -74,7 +74,7 @@ func (b binding) matches(name []string) bool {
 // allows no imports. No subject resolves to a service or leaves this process.
 type Table struct {
 	mu              sync.Mutex
-	apps            map[string]*namespace
+	spaces          map[string]*namespace
 	approved        map[Approval]bool
 	wires, sessions int
 	closed          bool
@@ -87,7 +87,7 @@ type traffic struct{ frames, size int }
 
 // Check all budgets before committing any. An importer over budget loses
 // its own deliveries without spending another installation's allowance.
-// Keep this second's totals even if an app closes its last session.
+// Keep this second's totals even if an installation closes its last session.
 func (t *Table) charge(source string, copies map[string]int, size int) bool {
 	if now := time.Now(); now.Sub(t.since) >= time.Second {
 		t.since, t.host = now, traffic{}
@@ -95,8 +95,8 @@ func (t *Table) charge(source string, copies map[string]int, size int) bool {
 	}
 	count := 0
 	for installation, n := range copies {
-		app := t.usage[installation]
-		if !group.Application.Allows(app.frames+n, app.size+n*size, 0) {
+		used := t.usage[installation]
+		if !group.Installation.Allows(used.frames+n, used.size+n*size, 0) {
 			if installation == source {
 				return false
 			}
@@ -111,8 +111,8 @@ func (t *Table) charge(source string, copies map[string]int, size int) bool {
 	}
 	t.host = host
 	for installation, n := range copies {
-		app := t.usage[installation]
-		t.usage[installation] = traffic{app.frames + n, app.size + n*size}
+		used := t.usage[installation]
+		t.usage[installation] = traffic{used.frames + n, used.size + n*size}
 	}
 	return true
 }
@@ -141,7 +141,7 @@ type Session struct {
 
 // Open binds local names without exports or imports.
 func (t *Table) Open(installation string, names []string) (*Session, error) {
-	if len(names) > appWires {
+	if len(names) > ownWires {
 		return nil, ErrLimit
 	}
 	requests := make([]Binding, len(names))
@@ -158,7 +158,7 @@ func (t *Table) OpenWith(installation string, names []Binding) (*Session, error)
 	if installation == "" || len(names) == 0 {
 		return nil, ErrName
 	}
-	if len(names) > appWires {
+	if len(names) > ownWires {
 		return nil, ErrLimit
 	}
 	bindings := make([]binding, len(names))
@@ -184,17 +184,17 @@ func (t *Table) OpenWith(installation string, names []Binding) (*Session, error)
 			return nil, ErrDenied
 		}
 	}
-	a := t.apps[installation]
+	a := t.spaces[installation]
 	if t.wires+len(names) > totalWires || t.sessions >= totalSessions ||
-		a != nil && (a.wires+len(names) > appWires || len(a.sessions) >= appSessions) {
+		a != nil && (a.wires+len(names) > ownWires || len(a.sessions) >= ownSessions) {
 		return nil, ErrLimit
 	}
 	if a == nil {
-		if t.apps == nil {
-			t.apps = make(map[string]*namespace)
+		if t.spaces == nil {
+			t.spaces = make(map[string]*namespace)
 		}
 		a = &namespace{sessions: make(map[*Session]struct{})}
-		t.apps[installation] = a
+		t.spaces[installation] = a
 	}
 	// One publication can match every binding. Reserve at least one slot
 	// per wire. Each slot costs at most wire.Window bytes, with at most
@@ -224,7 +224,7 @@ func (s *Session) Err() error {
 
 // Only a session registered by this table owns a queue and can publish.
 func (s *Session) ownerLocked() *namespace {
-	if a := s.table.apps[s.installation]; a != nil {
+	if a := s.table.spaces[s.installation]; a != nil {
 		if _, ok := a.sessions[s]; ok {
 			return a
 		}
@@ -254,12 +254,12 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 		session *Session
 		id      uint32
 	}
-	targets := make([]target, 0, appWires)
+	targets := make([]target, 0, ownWires)
 	copies := map[string]int{s.installation: 1}
-	// hear adds the bindings of one app's sessions that hear the source.
-	hear := func(installation string, app *namespace) {
+	// hear adds the bindings of one installation's sessions that hear the source.
+	hear := func(installation string, space *namespace) {
 		local := installation == s.installation
-		for dst := range app.sessions {
+		for dst := range space.sessions {
 			var slot uint32
 			for _, b := range dst.names {
 				slot++
@@ -276,10 +276,10 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 		}
 	}
 	hear(s.installation, own)
-	if source.Export { // and other apps, where the person approved it
-		for installation, app := range t.apps {
+	if source.Export { // and others, where the host approved it
+		for installation, space := range t.spaces {
 			if installation != s.installation && t.approved[Approval{s.installation, source.Name, installation}] {
-				hear(installation, app)
+				hear(installation, space)
 			}
 		}
 	}
@@ -290,7 +290,7 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 		return nil
 	}
 	// Targets for one installation are contiguous. Share an immutable
-	// payload inside it, never a mutable backing array between apps.
+	// payload inside it, never a mutable backing array between them.
 	var copiedFor string
 	out := frame
 	for _, to := range targets {
@@ -328,7 +328,7 @@ func (s *Session) closeLocked(cause error) {
 	t := s.table
 	delete(a.sessions, s)
 	if len(a.sessions) == 0 {
-		delete(t.apps, s.installation)
+		delete(t.spaces, s.installation)
 	}
 	a.wires -= len(s.names)
 	t.wires -= len(s.names)
@@ -350,7 +350,7 @@ func (t *Table) Forget(installation string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.usage, installation)
-	if a := t.apps[installation]; a != nil {
+	if a := t.spaces[installation]; a != nil {
 		for s := range a.sessions {
 			s.closeLocked(ErrClosed)
 		}
@@ -369,7 +369,7 @@ func (t *Table) Close() {
 	t.closed = true
 	t.usage = nil
 	t.approved = nil
-	for _, a := range t.apps {
+	for _, a := range t.spaces {
 		for s := range a.sessions {
 			s.closeLocked(ErrClosed)
 		}

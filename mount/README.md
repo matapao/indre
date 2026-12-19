@@ -11,7 +11,7 @@ A name is words separated by dots, at most 255 characters. `*` matches one word 
 - `ReplaceApprovals` takes the whole approved set at once, and an invalid set changes nothing. Taking one away ends the sessions that used it and discards what they had waiting.
 - `OpenWith` binds every name asked for or none.
 - A slow reader holds up nobody else. An optional frame may be skipped. A reliable one that doesn't fit ends that reader's session with `port.ErrFull`.
-- Everything has a bound: 128 wires and 16 sessions for an installation, 1,024 and 128 for the host, and the traffic limits of [group](../group/README.md). Each installation pays for what it sends and for its own copies, so a receiver over its budget loses only its own.
+- Everything has a bound: 128 wires and 16 sessions for an installation, 1,024 and 128 for the whole host, and the traffic limits of [group](../group/README.md). Each installation pays for what it sends and for its own copies, so a receiver over its budget loses only its own.
 
 **Relies on** the host for who each installation is, and for the approvals. It takes both as given.
 

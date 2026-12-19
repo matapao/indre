@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -31,12 +32,19 @@ func ValidHost(h string) bool {
 // edgeProtos is all TLS the gateway ends speaks (above).
 var edgeProtos = []string{"http/1.1"}
 
-// hello is how long a device has to say which name it wants.
-const hello = 10 * time.Second
+// hello is how long a caller has to say which name it wants, and opening how
+// long everything after that has until the stream is open.
+const (
+	hello   = 10 * time.Second
+	opening = 10 * time.Second
+)
 
 // A vanished peer cannot send EOF. Bound the lifetime of either direction
 // even when the surviving peer continues to write.
 const streamLifetime = 12 * time.Hour
+
+// atOnce is how many connections a gateway holds unless it is told otherwise.
+const atOnce = 16384
 
 // GatewayConf is what a gateway routes.
 type GatewayConf struct {
@@ -44,9 +52,9 @@ type GatewayConf struct {
 	// Edge: fixed names whose TLS ends here, with Cert (one for *.parent), for
 	// pages anyone opens with no install: what they send goes on as it came.
 	Edge map[string]string
-	// Pair: a name this gateway answers itself, with Cert: the page a pairing
-	// code opens first, which hands the device its shell's own root.
-	Pair string
+	// Local: fixed names this gateway answers itself, with Cert: name -> what
+	// answers.
+	Local map[string]http.Handler
 	// Zone: random names under it. A sealed one (<random>.<host>.zone) passes
 	// through unread to end at its host; an old one-label one ends here.
 	Zone string
@@ -54,26 +62,38 @@ type GatewayConf struct {
 	// Legacy gateways serve them on the data channel.
 	ConnZone string
 	// Control serves ConnZone alone on pinned streams. No data channel
-	// permission is required. Routes, Edge, Zone and Pair are ignored.
+	// permission is required. Routes, Edge, Zone and Local are ignored.
 	Control bool
 	// ClientCertificate authenticates this gateway to hosts on pinned
 	// streams. Never present it on the public listener.
 	ClientCertificate *tls.Certificate
-	// Cert is the zone's certificate (one for *.zone), as the device's hello
+	// Cert is the zone's certificate (one for *.zone), as the caller's hello
 	// asks for it.
 	Cert func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	// Most is how many connections it holds at once, 16384 when zero. One more
+	// is closed at once.
+	Most int
 }
 
-// Gateway passes each device that connects to ln to the host its name routes
-// to, until ctx ends.
+// Gateway passes each caller that connects to ln to the host its name routes
+// to, until ctx ends. It returns once the last of them is closed.
 func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayConf) error {
 	table := conf.nameTable()
 	var tc *tls.Config
 	if conf.Cert != nil {
 		tc = &tls.Config{GetCertificate: conf.Cert, MinVersion: tls.VersionTLS12, NextProtos: edgeProtos}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	var open sync.WaitGroup
+	defer open.Wait()
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
+	most := conf.Most
+	if most <= 0 {
+		most = atOnce
+	}
+	room := make(chan struct{}, most)
 	var wait time.Duration
 	for {
 		c, err := ln.Accept()
@@ -94,11 +114,19 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 			continue
 		}
 		wait = 0
-		go pass(ctx, c, nc, table, tc, conf)
+		select {
+		case room <- struct{}{}:
+			open.Go(func() {
+				defer func() { <-room }()
+				pass(ctx, c, nc, table, tc, conf)
+			})
+		default:
+			_ = c.Close()
+		}
 	}
 }
 
-// pass reads the device's TLS hello for its name, opens a stream to the host,
+// pass reads the caller's TLS hello for its name, opens a stream to the host,
 // and copies both ways until either end closes.
 func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *tls.Config, conf GatewayConf) {
 	defer func() { _ = c.Close() }()
@@ -108,54 +136,71 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 	if r.kind == "" || r.kind != passTunnel && tc == nil {
 		return
 	}
+	_ = c.SetReadDeadline(time.Time{})
+	octx, cancel := context.WithTimeout(ctx, opening)
+	defer cancel()
 	dev := c
-	var t net.Conn
-	var err error
 	if r.kind != passTunnel {
 		s := tls.Server(replay{c, io.MultiReader(bytes.NewReader(read), c)}, tc)
-		hctx, cancel := context.WithTimeout(ctx, hello)
-		err = s.HandshakeContext(hctx)
-		// The control edge gives both TLS handshakes one deadline.
-		if err == nil && r.kind == pinControl {
-			t, err = dialControl(hctx, nc, r.host, r.name, conf.ClientCertificate)
-		}
-		cancel()
-		if err != nil {
-			return
-		}
-		if r.kind == endLocal {
-			servePair(ctx, s, conf.Zone)
+		if s.HandshakeContext(octx) != nil {
 			return
 		}
 		dev = s
 	}
-	_ = c.SetReadDeadline(time.Time{})
-	if r.kind != pinControl {
-		dctx, cancel := context.WithTimeout(ctx, hello)
-		if r.kind == passTunnel {
-			t, err = Dial(dctx, nc, r.host, read)
-		} else {
-			t, err = DialName(dctx, nc, r.host, r.name)
-		}
-		cancel()
-		if err != nil {
-			return
-		}
+	var t net.Conn
+	var err error
+	switch r.kind {
+	case passTunnel:
+		t, err = Dial(octx, nc, r.host, read)
+	case endTunnel:
+		t, err = DialName(octx, nc, r.host, r.name)
+	case pinControl:
+		t, err = dialControl(octx, nc, r.host, r.name, conf.ClientCertificate)
+	case endLocal:
+		serveOne(ctx, dev, conf.Local[r.name])
+		return
 	}
-	defer func() { _ = t.Close() }()
+	if err != nil {
+		// Pages on the data channel know a host that is away by the connection
+		// that fails, so a status would be read as the host's own.
+		if r.kind == pinControl {
+			serveOne(ctx, dev, unopened(err))
+		}
+		return
+	}
 	bridge(ctx, dev, t, streamLifetime)
 }
 
+// unopened answers for a host whose stream didn't open. The status alone says
+// what happened: the host isn't at the hub (503), didn't answer in time (504),
+// or refused, or isn't the one its name was made from (502).
+func unopened(err error) http.Handler {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, ErrNoHost):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, context.DeadlineExceeded):
+		status = http.StatusGatewayTimeout
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Connection", "close")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, http.StatusText(status), status)
+	})
+}
+
+// bridge copies both ways until either end closes, the gateway stops or the
+// stream has lived its lifetime. Then both ends are closed.
 func bridge(ctx context.Context, dev, t net.Conn, lifetime time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, lifetime)
 	defer cancel()
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(t, dev); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(dev, t); done <- struct{}{} }()
-	select {
-	case <-done: // either end closed: both go
-	case <-ctx.Done(): // the gateway stops, or the stream has lived its lifetime
-	}
+	var copies sync.WaitGroup
+	copies.Go(func() { defer cancel(); _, _ = io.Copy(t, dev) })
+	copies.Go(func() { defer cancel(); _, _ = io.Copy(dev, t) })
+	<-ctx.Done()
+	_ = t.Close()
+	_ = dev.Close()
+	copies.Wait()
 }
 
 // errPeeked stops the handshake once the hello is read.
