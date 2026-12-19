@@ -19,7 +19,7 @@ var (
 
 // Each part has one description (D3, S7), whose links lead somewhere and
 // inside the repository (D13), and whose proofs exist (D6). Only the root has
-// rules for agent runtimes.
+// working rules, and its README.md is a short map.
 func TestDescriptions(t *testing.T) {
 	repo := os.DirFS(".")
 	there := func(file string) bool {
@@ -45,6 +45,9 @@ func TestDescriptions(t *testing.T) {
 			}
 			if m := outside.Find(b); m != nil {
 				t.Errorf("%s links outside the repository: %s", file, m) // D13
+			}
+			if n := strings.Count(string(b), "\n"); dir == "." && n > 100 {
+				t.Errorf("%s has %d lines, and 100 is the most", file, n)
 			}
 			var to []string
 			for _, m := range link.FindAllStringSubmatch(string(b), -1) {
