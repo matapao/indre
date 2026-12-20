@@ -8,9 +8,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -78,6 +80,8 @@ func (b *Broker) Close() error {
 	return nil
 }
 
+var errNotStarted = errors.New("local NATS did not start")
+
 func hasKey(c tls.Certificate) bool {
 	return len(c.Certificate) > 0 && c.PrivateKey != nil
 }
@@ -123,6 +127,14 @@ func Start(c Config) (*Broker, error) {
 }
 
 func start(c Config, o *server.Options) (*Broker, error) {
+	if !o.DontListen && o.Port > 0 {
+		// The server says nothing of an address it can't have.
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(o.Host, strconv.Itoa(o.Port)))
+		if err != nil {
+			return nil, fmt.Errorf("the Wi-Fi address: %w", err)
+		}
+		_ = ln.Close()
+	}
 	open, up, down := transport.DataSubjects(c.Host)
 	allow := func(subjects ...string) *server.SubjectPermission {
 		return &server.SubjectPermission{Allow: subjects}
@@ -135,7 +147,8 @@ func start(c Config, o *server.Options) (*Broker, error) {
 		o.Users = append(o.Users, &server.User{
 			Account: a, Username: account, Password: rand.Text(), AllowedConnectionTypes: map[string]struct{}{"IN_PROCESS": {}},
 			Permissions: &server.Permissions{Subscribe: allow(open, up), Publish: allow(down),
-				Response: &server.ResponsePermission{MaxMsgs: 1, Expires: 5 * time.Second}},
+				// An answer comes once Accept has the stream, so this is longer than anyone waits for that.
+				Response: &server.ResponsePermission{MaxMsgs: 1, Expires: 10 * time.Minute}},
 		})
 		if peer != nil {
 			peer.Account = a
@@ -158,7 +171,7 @@ func start(c Config, o *server.Options) (*Broker, error) {
 	go s.Start()
 	if !s.ReadyForConnections(5 * time.Second) {
 		_ = b.Close()
-		return nil, errors.New("local NATS did not start")
+		return nil, errNotStarted
 	}
 	for _, u := range o.Users {
 		if u.Username == "peer" {

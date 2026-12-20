@@ -203,6 +203,7 @@ func (c *conn) Read(p []byte) (int, error) {
 		f.owe = false
 		f.read++
 		if err := c.publish(ackHeader, f.read, nil); err != nil {
+			c.reset()
 			c.finish(err)
 		}
 	}
@@ -261,6 +262,7 @@ func (c *conn) write(p []byte) error {
 		default:
 			err := c.send(p)
 			if err != nil {
+				c.reset()
 				c.finish(err)
 			}
 			return err
@@ -374,7 +376,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	}
 	if err != nil {
 		// The host may hold the stream, its answer late or this end away: end it there too. One that takes
-		// it later still waits for its own deadline.
+		// it later has it until its own idle limit.
 		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
 		return nil, err

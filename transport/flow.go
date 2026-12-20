@@ -58,6 +58,9 @@ func (c *conn) send(data []byte) error {
 }
 
 func (c *conn) accept(m *nats.Msg) error {
+	if m.Header.Get(seqHeader) == "0" {
+		return io.ErrUnexpectedEOF // a reset, on a stream without flow control too
+	}
 	if f := c.flow; f != nil {
 		if len(m.Header[ackHeader]) == 1 && len(m.Header[seqHeader]) == 0 && len(m.Data) == 0 &&
 			f.acked < f.sent && m.Header.Get(ackHeader) == strconv.FormatUint(f.acked+1, 10) {
@@ -68,9 +71,7 @@ func (c *conn) accept(m *nats.Msg) error {
 		if len(m.Header[seqHeader]) != 1 || len(m.Header[ackHeader]) != 0 ||
 			m.Header.Get(seqHeader) != strconv.FormatUint(f.received+1, 10) || len(m.Data) > chunk ||
 			len(m.Data) > 0 && f.received-f.read >= credits {
-			if m.Header.Get(seqHeader) != "0" {
-				c.reset()
-			}
+			c.reset()
 			return io.ErrUnexpectedEOF
 		}
 		f.received++

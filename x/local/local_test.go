@@ -132,6 +132,15 @@ func TestWiFi(t *testing.T) {
 			t.Fatal("accepted missing TLS or pairing credential")
 		}
 	}
+	taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	check(t, err)
+	o, err := options(cfg)
+	check(t, err)
+	o.Host, o.Port = "127.0.0.1", int(netip.MustParseAddrPort(taken.Addr().String()).Port())
+	if _, err := start(cfg, o); err == nil || errors.Is(err, errNotStarted) {
+		t.Fatalf("an address in use: %v", err)
+	}
+	check(t, taken.Close())
 	b := wifiBroker(t, cfg)
 	denied := make(chan error, 8)
 	connect := func(user, password string, ca *x509.CertPool) (*nats.Conn, error) {

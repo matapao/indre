@@ -49,6 +49,7 @@ func Message(e event.Event, source, kind string, from int) event.Event {
 	out := e.Clone()
 	out.SetExtension("inreplyto", nil)
 	out.SetType(kind)
+	out.SetSource("") // one that can't be set leaves none, never the sender's own
 	out.SetSource(source + "/members/" + strconv.Itoa(from))
 	out.SetExtension("from", from)
 	return out

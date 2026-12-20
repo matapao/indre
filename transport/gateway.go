@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -137,11 +138,13 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	here, gone := context.WithTimeout(ctx, streamLifetime) // ends as the connection closes, too
+	defer gone()
 	octx, cancel := context.WithTimeout(ctx, opening)
 	defer cancel()
 	dev := c
 	if r.kind != passTunnel {
-		s := tls.Server(replay{c, io.MultiReader(bytes.NewReader(read), c)}, tc)
+		s := tls.Server(replay{c, io.MultiReader(bytes.NewReader(read), c), gone}, tc)
 		if s.HandshakeContext(octx) != nil {
 			return
 		}
@@ -157,14 +160,14 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 	case pinControl:
 		t, err = dialControl(octx, nc, r.host, r.name, conf.ClientCertificate)
 	case endLocal:
-		serveOne(ctx, dev, conf.Local[r.name])
+		serveOne(here, dev, conf.Local[r.name])
 		return
 	}
 	if err != nil {
 		// Pages on the data channel know a host that is away by the connection
 		// that fails, so a status would be read as the host's own.
 		if r.kind == pinControl {
-			serveOne(ctx, dev, unopened(err))
+			serveOne(here, dev, unopened(err))
 		}
 		return
 	}
@@ -190,14 +193,26 @@ func unopened(err error) http.Handler {
 }
 
 // bridge copies both ways until either end closes, the gateway stops or the
-// stream has lived its lifetime. Then both ends are closed.
+// stream has lived its lifetime. Then both ends are closed. A caller whose TLS
+// ends here has its connection reset unless the host's end was in order:
+// otherwise an answer cut short could pass for the whole.
 func bridge(ctx context.Context, dev, t net.Conn, lifetime time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, lifetime)
 	defer cancel()
 	var copies sync.WaitGroup
 	copies.Go(func() { defer cancel(); _, _ = io.Copy(t, dev) })
-	copies.Go(func() { defer cancel(); _, _ = io.Copy(dev, t) })
+	var whole atomic.Bool
+	copies.Go(func() {
+		defer cancel()
+		_, err := io.Copy(dev, t)
+		whole.Store(err == nil)
+	})
 	<-ctx.Done()
+	if s, ok := dev.(*tls.Conn); ok && !whole.Load() {
+		if p, ok := s.NetConn().(replay); ok {
+			p.reset()
+		}
+	}
 	_ = t.Close()
 	_ = dev.Close()
 	copies.Wait()
@@ -226,10 +241,25 @@ func serverName(ctx context.Context, c net.Conn) (string, []byte) {
 // for a name of its zone.
 type replay struct {
 	net.Conn
-	r io.Reader
+	r    io.Reader
+	gone func() // told as it closes
 }
 
 func (p replay) Read(b []byte) (int, error) { return p.r.Read(b) }
+
+func (p replay) Close() error {
+	defer p.gone()
+	return p.Conn.Close()
+}
+
+// reset closes it without an end. Many clients take a TLS connection that
+// closes without its alert for one that ended.
+func (p replay) reset() {
+	if c, ok := p.Conn.(interface{ SetLinger(int) error }); ok {
+		_ = c.SetLinger(0)
+	}
+	_ = p.Close()
+}
 
 // peek silences TLS alerts but preserves Close so HandshakeContext can interrupt a pending read.
 type peek struct {

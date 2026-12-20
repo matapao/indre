@@ -33,9 +33,12 @@ const (
 // ErrWhere is an address outside what a connection may go to.
 var ErrWhere = errors.New("an address this connection may not go to")
 
-// Not routed on the internet, beyond what netip itself tells.
+// The internet's IPv6 addresses are all in one range (RFC 4291).
+var internet6 = netip.MustParsePrefix("2000::/3")
+
+// Not routed on the internet, beyond what netip itself and internet6 tell.
 var unrouted = prefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
-	"203.0.113.0/24", "224.0.0.0/3", "::/127", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "fc00::/7")
+	"203.0.113.0/24", "224.0.0.0/3", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
 
 // nat64 carries an IPv4 address in its last four bytes (RFC 6052).
 var nat64 = netip.MustParsePrefix("64:ff9b::/96")
@@ -50,7 +53,7 @@ func prefixes(list ...string) []netip.Prefix {
 
 // Allows says whether a is one of w's addresses.
 func (w Where) Allows(a netip.Addr) bool {
-	a = a.Unmap()
+	a = a.Unmap().WithZone("") // no prefix contains an address with a zone
 	switch {
 	case !a.IsValid():
 		return false
@@ -65,7 +68,7 @@ func (w Where) Allows(a netip.Addr) bool {
 		b := a.As16()
 		a = netip.AddrFrom4([4]byte(b[12:]))
 	}
-	if a.IsLoopback() || a.IsPrivate() || a.IsUnspecified() || a.IsMulticast() || a.IsLinkLocalUnicast() {
+	if a.Is6() && !internet6.Contains(a) || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() {
 		return false
 	}
 	for _, p := range unrouted {

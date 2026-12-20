@@ -36,13 +36,19 @@ func HostOf(name, zone string) (string, bool) {
 	return host, ValidHost(host)
 }
 
-// ValidName is a name a caller may ask for: lower-case letters, digits, dots
-// and hyphens, as DNS has them, at most 253.
+// ValidName is a name a caller may ask for: labels of 1 to 63 lower-case
+// letters, digits and hyphens with dots between them, at most 253, as DNS has
+// them.
 func ValidName(n string) bool {
-	if n == "" || len(n) > 253 || n[0] == '.' || n[len(n)-1] == '.' {
+	if len(n) > 253 {
 		return false
 	}
-	return strings.Trim(n, nameLetters+".-") == ""
+	for label := range strings.SplitSeq(n, ".") {
+		if label == "" || len(label) > 63 || strings.Trim(label, nameLetters+"-") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // NewSealedName is a new random name for host under zone whose TLS passes the

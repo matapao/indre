@@ -192,6 +192,31 @@ func TestFlowLoss(t *testing.T) {
 	}
 }
 
+// Ends that never agreed on flow control still tell a reset from an orderly end.
+func TestResetWithoutFlow(t *testing.T) {
+	nc := hub(t)()
+	in, err := nc.SubscribeSync("tunnel.testhost.s.up")
+	flowCheck(t, err)
+	c, err := stream(nc, "tunnel.testhost.s.down", in, []byte("first"), false)
+	flowCheck(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	resetStream(nc, in.Subject)
+	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || string(got) != "first" {
+		t.Fatalf("cut off: %q, %v", got, err)
+	}
+}
+
+// A message the client won't send ends the stream at both ends.
+func TestUnsentMessageEndsTheStream(t *testing.T) {
+	a, b := flowPair(t)
+	if err := a.write(make([]byte, 2<<20)); !errors.Is(err, nats.ErrMaxPayload) {
+		t.Fatalf("sent more than the hub takes: %v", err)
+	}
+	if _, err := b.Read(make([]byte, 1)); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("the peer wasn't told: %v", err)
+	}
+}
+
 // A final packet dropped inside the client has no successor to expose a
 // sequence gap. Its subscription status must wake both reads and writers.
 func TestFlowSubscriptionDrop(t *testing.T) {

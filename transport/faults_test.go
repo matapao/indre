@@ -100,6 +100,80 @@ func TestGatewayAnswersItsOwnNames(t *testing.T) {
 	}
 }
 
+// A handler may take the connection over, and has it until one of them closes it.
+func TestGatewayHandsAConnectionOver(t *testing.T) {
+	const own = "own.example"
+	cert, pool := selfSigned(t, own)
+	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			c, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				_, _ = io.CopyN(c, rw, 4)
+			}()
+		})},
+		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
+	})
+	c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: own, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: "+own+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(c, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(c); err != nil || string(got) != "ping" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// Where its TLS ends at the gateway, a caller can tell an answer that was cut
+// short from one that ended.
+func TestGatewayTellsACutFromAnEnd(t *testing.T) {
+	const name = "edge.example"
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cert, pool := selfSigned(t, name)
+	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
+		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
+	for _, cut := range []bool{false, true} {
+		c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		host, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(host, "an answer"); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok := host.(*conn); ok && cut {
+			c.reset()
+		} else {
+			_ = host.Close()
+		}
+		got, err := io.ReadAll(c)
+		if string(got) != "an answer" || (err != nil) != cut {
+			t.Errorf("cut %v: %q %v", cut, got, err)
+		}
+		_, _ = c.Close(), host.Close()
+	}
+}
+
 func TestDialErrors(t *testing.T) {
 	connect := hub(t)
 	gw, host := connect(), connect()

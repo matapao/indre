@@ -46,6 +46,15 @@ func TestWhere(t *testing.T) {
 		{"2001:db8::1", false, false, true},
 		{"2002:7f00:1::", false, false, true},
 		{"ff02::1", false, false, true},
+		{"fec0::1", false, false, true},
+		{"::10.0.0.1", false, false, true},
+		{"::ffff:0:10.0.0.1", false, false, true},
+		{"3fff::1", false, false, true},
+		{"5f00::1", false, false, true},
+		{"::1%lo0", false, true, true}, // a zone says where, and changes nothing about what it is
+		{"::%lo0", false, false, true},
+		{"64:ff9b::127.0.0.1%lo0", false, false, true},
+		{"2002:7f00:1::%lo0", false, false, true},
 	} {
 		a := netip.MustParseAddr(tc.address)
 		for w, want := range map[reach.Where]bool{reach.Public: tc.public, reach.Computer: tc.computer, reach.Anywhere: tc.anywhere} {

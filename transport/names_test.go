@@ -40,7 +40,7 @@ func TestNames(t *testing.T) {
 	if _, ok := HostOf(a, ""); ok {
 		t.Error("a gateway with no zone routes a zone's name")
 	}
-	for _, n := range []string{"", ".a", "a.", "a b", "a/b", strings.Repeat("a", 254)} {
+	for _, n := range []string{"", ".a", "a.", "a b", "a/b", "a..b", strings.Repeat("a", 64) + ".b", strings.Repeat("a.", 126) + "ab"} {
 		if ValidName(n) {
 			t.Errorf("%q is a name", n)
 		}
