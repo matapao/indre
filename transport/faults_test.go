@@ -408,6 +408,44 @@ func TestBridgeEndsAfterItsCaller(t *testing.T) {
 	})
 }
 
+// A host whose stream can end one way hears the caller's end, and the
+// bridge ends as soon as the host does.
+func TestBridgePassesTheEndOn(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	tunnel, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = io.Copy(io.Discard, host) // until the caller's end arrives
+		_ = host.Close()
+	}()
+	caller, c := net.Pipe()
+	defer func() { _ = caller.Close() }()
+	done := make(chan time.Duration, 1)
+	start := time.Now()
+	go func() {
+		bridge(t.Context(), c, peekWriter{c}, tunnel)
+		done <- time.Since(start)
+	}()
+	select {
+	case took := <-done:
+		if took >= rest {
+			t.Errorf("held for %v", took)
+		}
+	case <-time.After(rest):
+		t.Fatal("the host never heard the caller's end")
+	}
+}
+
 // peekWriter sends a TLS hello and reads nothing, so the test sees the socket.
 type peekWriter struct{ net.Conn }
 

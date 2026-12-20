@@ -201,7 +201,8 @@ func unopened(err error) http.Handler {
 }
 
 // bridge copies both ways between dev, which is c or the TLS on it, and t until
-// the host's end closes, the caller's has for a while or ctx ends. Then both
+// the host's end closes, the caller's has for a while or ctx ends. The
+// caller's end is passed on where t can end one way. Then both
 // ends are closed. c is reset unless the host's end was in order: many callers
 // take a TLS connection that closes without its alert for one that ended, so
 // an answer cut short could pass for the whole.
@@ -212,6 +213,11 @@ func bridge(ctx context.Context, c, dev, t net.Conn) {
 	copies.Go(func() {
 		defer cancel()
 		if _, err := io.Copy(t, dev); err == nil {
+			// Where the TLS to the host is ours, the host hears the end too,
+			// so a connection the caller has left ends at once.
+			if w, ok := t.(interface{ CloseWrite() error }); ok {
+				_ = w.CloseWrite()
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(rest):
