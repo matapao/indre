@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -161,12 +162,105 @@ func TestStreamsWaitForAccept(t *testing.T) {
 	if waiting[0], err = Dial(ctx, gw, "h1h1h1h1", nil); err != nil {
 		t.Fatalf("after one was taken: %v", err)
 	}
+	// One that ended while it waited gives its place to the next, once the host has heard of it.
+	_ = waiting[5].Close()
+	for {
+		if waiting[5], err = Dial(ctx, gw, "h1h1h1h1", nil); err == nil {
+			break
+		}
+		if !errors.Is(err, ErrRefused) {
+			t.Fatalf("after one ended: %v", err)
+		}
+	}
 	_ = ln.Close()
+	if c, err := ln.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("accepted after it closed: %v %v", c, err)
+	}
 	for i, c := range waiting {
 		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 			t.Fatalf("stream %d after the host stopped: %v", i, err)
 		}
+	}
+}
+
+// What looks like the hub's own answer is no opening, and doesn't end the
+// listener.
+func TestListenerOutlivesAStrangeOpening(t *testing.T) {
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	gw := connect()
+	open, _, _ := DataSubjects("h1h1h1h1")
+	if err := gw.PublishMsg(&nats.Msg{Subject: open, Header: nats.Header{"Status": {"503"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := Dial(ctx, gw, "h1h1h1h1", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Before its first connection to the hub, a gateway waits for it as long as
+// the caller does.
+func TestDialBeforeTheHub(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	hold := make(chan struct{})
+	taken := make(chan struct{}, 1)
+	through := hub(t)().ConnectedAddr()
+	go func() { // a way to the hub that opens later
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case taken <- struct{}{}:
+			default:
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				<-hold
+				up, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", through)
+				if err != nil {
+					return
+				}
+				go func() { _, _ = io.Copy(up, c); _ = up.Close() }()
+				_, _ = io.Copy(c, up)
+			}()
+		}
+	}()
+	connecting := make(chan struct{})
+	var nc *nats.Conn
+	go func() {
+		defer close(connecting)
+		nc, err = ConnectHub("nats://"+ln.Addr().String(), nats.RetryOnFailedConnect(true), nats.Timeout(50*time.Millisecond),
+			nats.ReconnectWait(10*time.Millisecond), nats.MaxReconnects(-1))
+	}()
+	<-connecting
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	<-taken
+	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := Dial(short, nc, "h1h1h1h1", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("while the hub is away: %v", err)
+	}
+	close(hold)
+	long, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := Dial(long, nc, "h1h1h1h1", nil); !errors.Is(err, ErrNoHost) {
+		t.Errorf("once it is there: %v", err)
 	}
 }
 
@@ -178,11 +272,18 @@ func TestGatewayRefusesRoutesToNowhere(t *testing.T) {
 	defer func() { _ = ln.Close() }()
 	for _, conf := range []GatewayConf{
 		{Routes: map[string]string{"a.example": "two.tokens"}}, {Routes: map[string]string{"A.example": "h1h1h1h1"}},
+		{Routes: map[string]string{"": "h1h1h1h1"}},
 		{Edge: map[string]string{"a..example": "h1h1h1h1"}}, {Edge: map[string]string{"a.example": "*"}},
+		{Edge: map[string]string{"a.example": "h1h1h1h1"}}, {Local: map[string]http.Handler{"a.example": http.NotFoundHandler()}},
+		{Local: map[string]http.Handler{"A.example": http.NotFoundHandler()}}, {Local: map[string]http.Handler{"a.example": nil}},
 	} {
-		if err := Gateway(t.Context(), ln, nil, conf); err == nil || !strings.Contains(err.Error(), "no route") {
+		if err := Gateway(t.Context(), ln, nil, conf); err == nil || !strings.HasPrefix(err.Error(), "no ") {
 			t.Errorf("%v: %v", conf, err)
 		}
+	}
+	// TLS that passes is never read further, so any name a caller's hello can carry has a route.
+	if err := (GatewayConf{Routes: map[string]string{"my_app.example": "h1h1h1h1"}}).check(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -212,14 +313,18 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 		if _, err := io.WriteString(host, "an answer"); err != nil {
 			t.Fatal(err)
 		}
+		// Read it first: a reset may take what still waits with it.
+		got := make([]byte, len("an answer"))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != "an answer" {
+			t.Fatalf("%q %v", got, err)
+		}
 		if c, ok := host.(*conn); ok && cut {
 			c.reset()
 		} else {
 			_ = host.Close()
 		}
-		got, err := io.ReadAll(c)
-		if string(got) != "an answer" || (err != nil) != cut {
-			t.Errorf("cut %v: %q %v", cut, got, err)
+		if n, err := c.Read(got); n != 0 || errors.Is(err, io.EOF) == cut {
+			t.Errorf("cut %v: %d %v", cut, n, err)
 		}
 		_, _ = c.Close(), host.Close()
 	}
@@ -243,6 +348,64 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
 		t.Errorf("a passed stream that was cut: %v", err)
 	}
+}
+
+// A caller that says it will send no more still gets the whole answer.
+func TestGatewayCallerEndsFirst(t *testing.T) {
+	const name = "edge.example"
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	cert, pool := selfSigned(t, name)
+	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
+		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
+	raw, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := tls.Client(raw, &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12})
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c, "a question"); err != nil {
+		t.Fatal(err)
+	}
+	host, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close() }()
+	if _, err := io.ReadFull(host, make([]byte, len("a question"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	answer := strings.Repeat("an answer ", chunk) // more than a window, so the caller's end is heard long before it
+	go func() { _, _ = io.WriteString(host, answer); _ = host.Close() }()
+	if got, err := io.ReadAll(c); err != nil || string(got) != answer {
+		t.Errorf("%d of %d: %v", len(got), len(answer), err)
+	}
+}
+
+// The host has a while for that answer, and no longer.
+func TestBridgeEndsAfterItsCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		caller, c := net.Pipe()
+		tunnel, host := net.Pipe()
+		start := time.Now()
+		bridge(t.Context(), c, peekWriter{c}, tunnel) // a caller that has ended, and a host that says nothing
+		if took := time.Since(start); took != rest {
+			t.Errorf("held for %v", took)
+		}
+		for _, end := range []net.Conn{caller, host} {
+			if _, err := end.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+				t.Errorf("an end wasn't told: %v", err)
+			}
+		}
+	})
 }
 
 // peekWriter sends a TLS hello and reads nothing, so the test sees the socket.
@@ -437,6 +600,23 @@ func TestCertFilesRenew(t *testing.T) {
 		time.Sleep(time.Minute)
 		serves(second)
 	})
+}
+
+// The server's own log would name the caller's address.
+func TestServeOneLogsNothing(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	dev, gw := net.Pipe()
+	t.Cleanup(func() { _ = dev.Close() })
+	go func() { _, _ = io.WriteString(dev, "GET / HTTP/1.1\r\nHost: a.example\r\n\r\n") }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go func() { defer cancel(); _, _ = dev.Read(make([]byte, 1)) }() // the handler's end closes it
+	serveOne(ctx, gw, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("a handler's own fault") }))
+	if logged.Len() != 0 {
+		t.Errorf("logged: %s", logged.String())
+	}
 }
 
 func TestServeOneEndsWithItsContext(t *testing.T) {

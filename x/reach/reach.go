@@ -52,9 +52,10 @@ func prefixes(list ...string) []netip.Prefix {
 	return out
 }
 
-// Allows says whether a is one of w's addresses.
+// Allows says whether a is one of w's addresses, as far as a itself tells.
+// Dial also asks which networks this computer is on.
 func (w Where) Allows(a netip.Addr) bool {
-	a = a.Unmap().WithZone("") // no prefix contains an address with a zone
+	a = plain(a)
 	switch {
 	case !a.IsValid():
 		return false
@@ -65,14 +66,23 @@ func (w Where) Allows(a netip.Addr) bool {
 	case w != Public:
 		return false
 	}
-	if nat64.Contains(a) {
-		b := a.As16()
-		a = netip.AddrFrom4([4]byte(b[12:]))
-	}
+	a = inner(a)
 	if a.Is6() && !internet6.Contains(a) || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() {
 		return false
 	}
 	return !slices.ContainsFunc(unrouted, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// plain is a as the ranges have it: no prefix contains an address with a zone.
+func plain(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
+
+// inner is the IPv4 address in a, when it carries one to the internet.
+func inner(a netip.Addr) netip.Addr {
+	if nat64.Contains(a) {
+		b := a.As16()
+		return netip.AddrFrom4([4]byte(b[12:]))
+	}
+	return a
 }
 
 // connecting is how long a connection, and then its TLS, may take to open.
@@ -85,9 +95,34 @@ func (w Where) Dial(ctx context.Context, network, address string) (net.Conn, err
 		if err != nil || !w.Allows(ap.Addr()) {
 			return ErrWhere
 		}
+		if w != Public {
+			return nil
+		}
+		// The networks this computer is on can have addresses of the internet's, as every IPv6 network at home has.
+		own, err := net.InterfaceAddrs()
+		if err != nil {
+			return err
+		}
+		if within(own, ap.Addr()) {
+			return ErrWhere
+		}
 		return nil
 	}}
 	return d.DialContext(ctx, network, address)
+}
+
+// within says whether a is on one of networks, as net.InterfaceAddrs gives
+// them. A network of every address, as some tunnels have, says nothing.
+func within(networks []net.Addr, a netip.Addr) bool {
+	ip := net.IP(inner(plain(a)).AsSlice())
+	return slices.ContainsFunc(networks, func(n net.Addr) bool {
+		p, ok := n.(*net.IPNet)
+		if !ok {
+			return false
+		}
+		ones, _ := p.Mask.Size()
+		return p.IP.Equal(ip) || ones > 0 && p.Contains(ip)
+	})
 }
 
 // Transport makes HTTP connections to w's addresses, over TLS 1.2 or newer

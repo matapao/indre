@@ -15,7 +15,13 @@ const (
 	seqHeader   = "Indre-Seq"
 	ackHeader   = "Indre-Ack"
 	credits     = 16 // 512 KiB at most outstanding in each direction
+	// unread is how much an end without flow control may have waiting to be
+	// read. It can't be told to wait, so more ends the stream.
+	unread = 64 << 20
 )
+
+// held is what a waiting message takes, its own bookkeeping too.
+func held(data []byte) int { return len(data) + 256 }
 
 func offer() nats.Header { return nats.Header{flowHeader: {flowVersion}} }
 
@@ -75,15 +81,12 @@ func (c *conn) accept(m *nats.Msg) error {
 	if len(m.Data) == 0 {
 		return io.EOF
 	}
-	// Legacy peers have no window. Preserve their NATS subscription's queue
-	// while the reader catches up. Negotiated peers always have a slot.
-	for len(c.queue) == cap(c.queue) && c.err == nil {
-		c.changed.Wait()
+	c.waiting += held(m.Data)
+	if c.flow == nil && c.waiting > c.most {
+		c.reset()
+		return io.ErrUnexpectedEOF
 	}
-	if c.err != nil {
-		return c.err
-	}
-	c.queue <- m.Data
+	c.queue = append(c.queue, m.Data)
 	c.changed.Broadcast()
 	return nil
 }

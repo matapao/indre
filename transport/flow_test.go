@@ -206,6 +206,63 @@ func TestResetWithoutFlow(t *testing.T) {
 	}
 }
 
+// An end without flow control can't be told to wait. What it sends waits for
+// the reader up to a bound, in however many messages, and more ends the stream.
+func TestUnreadWithoutFlow(t *testing.T) {
+	connect := hub(t)
+	nc, peer := connect(), connect()
+	open := func() *conn {
+		t.Helper()
+		in, err := nc.SubscribeSync("tunnel.testhost." + nuid.Next() + ".up")
+		flowCheck(t, err)
+		c, err := stream(nc, "tunnel.testhost.s.down", in, nil, false)
+		flowCheck(t, err)
+		flowCheck(t, nc.Flush())
+		t.Cleanup(func() { _ = c.Close() })
+		flowCheck(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+		return c
+	}
+	arrived := func(c *conn, n int) {
+		t.Helper()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for until := time.Now().Add(5 * time.Second); len(c.queue) < n; c.wait(until) {
+			if c.err != nil || expired(until) {
+				t.Fatalf("%d of %d arrived: %v", len(c.queue), n, c.err)
+			}
+		}
+	}
+	const batch, batches = 500, 20 // many more than the subscription itself holds
+	c := open()
+	for i := range batches {
+		for range batch {
+			flowCheck(t, peer.Publish(c.in.Subject, []byte("x")))
+		}
+		arrived(c, (i+1)*batch)
+	}
+	flowCheck(t, peer.Publish(c.in.Subject, nil))
+	if got, err := io.ReadAll(c); err != nil || len(got) != batch*batches {
+		t.Fatalf("read %d of %d: %v", len(got), batch*batches, err)
+	}
+	if c.waiting != 0 {
+		t.Errorf("%d still waiting", c.waiting)
+	}
+
+	c = open()
+	c.allow(2 * held(make([]byte, chunk)))
+	for range 3 {
+		flowCheck(t, peer.Publish(c.in.Subject, make([]byte, chunk)))
+	}
+	c.mu.Lock()
+	for until := time.Now().Add(5 * time.Second); c.err == nil && !expired(until); {
+		c.wait(until)
+	}
+	c.mu.Unlock()
+	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || len(got) != 2*chunk {
+		t.Fatalf("more than may wait: %d, %v", len(got), err)
+	}
+}
+
 // A message the client won't send ends the stream at both ends.
 func TestUnsentMessageEndsTheStream(t *testing.T) {
 	a, b := flowPair(t)

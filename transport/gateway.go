@@ -44,6 +44,10 @@ const (
 // even when the surviving peer continues to write.
 const streamLifetime = 12 * time.Hour
 
+// rest is how long a host has for what it still sends once the caller has said
+// all it will.
+const rest = 5 * time.Second
+
 // atOnce is how many connections a gateway holds unless it is told otherwise.
 const atOnce = 16384
 
@@ -78,7 +82,7 @@ type GatewayConf struct {
 
 // Gateway passes each caller that connects to ln to the host its name routes
 // to, until ctx ends. It returns once the last of them is closed, or at once
-// for a fixed route that could never be followed.
+// for a fixed name that could never be followed.
 func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayConf) error {
 	if err := conf.check(); err != nil {
 		return err
@@ -197,15 +201,23 @@ func unopened(err error) http.Handler {
 }
 
 // bridge copies both ways between dev, which is c or the TLS on it, and t until
-// either end closes or ctx ends. Then both ends are closed. c is reset unless
-// the host's end was in order: many callers take a TLS connection that closes
-// without its alert for one that ended, so an answer cut short could pass for
-// the whole.
+// the host's end closes, the caller's has for a while or ctx ends. Then both
+// ends are closed. c is reset unless the host's end was in order: many callers
+// take a TLS connection that closes without its alert for one that ended, so
+// an answer cut short could pass for the whole.
 func bridge(ctx context.Context, c, dev, t net.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var copies sync.WaitGroup
-	copies.Go(func() { defer cancel(); _, _ = io.Copy(t, dev) })
+	copies.Go(func() {
+		defer cancel()
+		if _, err := io.Copy(t, dev); err == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(rest):
+			}
+		}
+	})
 	var whole atomic.Bool
 	copies.Go(func() {
 		defer cancel()

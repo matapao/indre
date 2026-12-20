@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -35,16 +36,29 @@ func (table nameTable) lookup(sni string) route {
 	return route{}
 }
 
+// check refuses a fixed name that no caller's could match, or that leads
+// nowhere. A name whose TLS passes is never read further, so any will do.
 func (conf GatewayConf) check() error {
 	if conf.Control {
 		return nil
 	}
-	for _, fixed := range []map[string]string{conf.Routes, conf.Edge} {
-		for name, host := range fixed {
-			if !ValidName(name) || !hostToken(host) {
-				return fmt.Errorf("no route from %q to %q", name, host)
-			}
+	for name, host := range conf.Routes {
+		if name == "" || name != strings.ToLower(name) || !hostToken(host) {
+			return fmt.Errorf("no route from %q to %q", name, host)
 		}
+	}
+	for name, host := range conf.Edge {
+		if !ValidName(name) || !hostToken(host) {
+			return fmt.Errorf("no route from %q to %q", name, host)
+		}
+	}
+	for name, h := range conf.Local {
+		if !ValidName(name) || h == nil {
+			return fmt.Errorf("no answer for %q", name)
+		}
+	}
+	if len(conf.Edge)+len(conf.Local) > 0 && conf.Cert == nil {
+		return errors.New("no certificate for the names whose TLS ends here")
 	}
 	return nil
 }
@@ -64,7 +78,7 @@ func (conf GatewayConf) nameTable() nameTable {
 		return host, host != ""
 	}
 	local := func(name string) (string, bool) {
-		return "", name != "" && conf.Local[name] != nil
+		return "", conf.Local[name] != nil
 	}
 	edge := func(name string) (string, bool) {
 		host, ok := conf.Edge[name]

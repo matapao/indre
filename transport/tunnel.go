@@ -52,7 +52,8 @@ func (addr) Network() string  { return "nats" }
 func (a addr) String() string { return string(a) }
 
 // A reader must not have to call Read to let a writer get credit. The
-// subscription pump runs independently and queues at most one window.
+// subscription pump runs independently and queues at most one window, or what
+// an end without flow control may have waiting.
 type conn struct {
 	nc         *nats.Conn
 	in         *nats.Subscription
@@ -65,7 +66,8 @@ type conn struct {
 	changed                     *sync.Cond
 	readDeadline, writeDeadline time.Time
 	buf                         []byte
-	queue                       chan []byte
+	queue                       [][]byte
+	waiting, most               int // what queue takes, and may take without a window
 	flow                        *window
 	err                         error // terminal receive error, including an orderly EOF
 	closed                      bool
@@ -74,7 +76,7 @@ type conn struct {
 // stream starts a stream's end on in, sending to out. It fails, unsubscribed
 // from in, while the client is away or in has no room for a window.
 func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) (*conn, error) {
-	c := &conn{nc: nc, out: out, in: in, buf: first, queue: make(chan []byte, credits),
+	c := &conn{nc: nc, out: out, in: in, buf: first, most: unread,
 		reconnects: nc.Stats().Reconnects, status: nc.StatusChanged(nats.RECONNECTING, nats.DISCONNECTED, nats.CLOSED)}
 	c.changed = sync.NewCond(&c.mu)
 	if !c.connected() {
@@ -155,6 +157,20 @@ func (c *conn) receive() {
 	}
 }
 
+// allow sets how much may wait to be read on a stream without flow control.
+func (c *conn) allow(most int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.most = most
+}
+
+// over says whether the peer has ended the stream, or it was cut.
+func (c *conn) over() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err != nil
+}
+
 func (c *conn) connected() bool {
 	return c.nc.IsConnected() && c.nc.Stats().Reconnects == c.reconnects
 }
@@ -195,11 +211,11 @@ func (c *conn) Read(p []byte) (int, error) {
 		break
 	}
 	if len(c.buf) == 0 {
-		c.buf = <-c.queue
+		c.buf, c.queue[0] = c.queue[0], nil
+		c.queue = c.queue[1:]
+		c.waiting -= held(c.buf)
 		if c.flow != nil {
 			c.flow.owe = true
-		} else {
-			c.changed.Broadcast()
 		}
 	}
 	n := copy(p, c.buf)
@@ -348,10 +364,34 @@ func hostToken(host string) bool {
 		!strings.ContainsAny(host, ".\x00") && !strings.ContainsFunc(host, unicode.IsSpace)
 }
 
+// ready waits until nc has the hub. Before its first connection, it can't
+// send an opening at all.
+func ready(ctx context.Context, nc *nats.Conn) error {
+	if nc.IsConnected() {
+		return nil
+	}
+	change := nc.StatusChanged(nats.CONNECTED, nats.CLOSED)
+	defer nc.RemoveStatusListener(change)
+	for !nc.IsConnected() {
+		if nc.IsClosed() {
+			return nats.ErrConnectionClosed
+		}
+		select {
+		case <-change:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // dialOn opens a stream to host on channel (dataChannel or controlChannel).
 func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []byte) (net.Conn, error) {
 	if !hostToken(host) {
 		return nil, nats.ErrBadSubject
+	}
+	if err := ready(ctx, nc); err != nil {
+		return nil, err
 	}
 	s := nuid.Next()
 	prefix := channel + "." + host + "." + s
@@ -389,8 +429,10 @@ const (
 	// more is lost, and its gateway hears nothing until its own deadline.
 	opens = 1024
 	// unaccepted is how many streams may wait for Accept, each with a window
-	// of data at most. One more is refused.
+	// of data at most, or early from an end without flow control. One more is
+	// refused.
 	unaccepted = 128
+	early      = 4 << 20
 )
 
 // Listener is a host's end: each stream a gateway opens is a connection.
@@ -399,7 +441,7 @@ type Listener struct {
 	channel string // dataChannel or controlChannel
 	host    string
 	open    *nats.Subscription
-	conns   chan net.Conn
+	conns   chan *conn
 	done    chan struct{}
 	once    sync.Once
 	err     error // why it ended, set before done closes
@@ -416,7 +458,7 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 	if !hostToken(host) {
 		return nil, nats.ErrBadSubject
 	}
-	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn, unaccepted), done: make(chan struct{})}
+	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan *conn, unaccepted), done: make(chan struct{})}
 	open, _, _ := subjects(channel, host)
 	sub, err := nc.SubscribeSync(open)
 	if err != nil {
@@ -449,7 +491,10 @@ func (l *Listener) take() {
 		switch {
 		case err == nil:
 			l.opened(m)
-		case !errors.Is(err, nats.ErrSlowConsumer): // that one lost openings, and the next is as good as any
+		case errors.Is(err, nats.ErrSlowConsumer), errors.Is(err, nats.ErrNoResponders):
+			// That one lost openings, or was none: a message that looks like the hub's own answer, which anyone
+			// who may open can send. The next is as good as any.
+		default:
 			l.end(err)
 			return
 		}
@@ -460,6 +505,9 @@ func (l *Listener) opened(m *nats.Msg) {
 	if len(m.Data) < streamLen || !validStream(string(m.Data[:streamLen])) {
 		_ = m.Respond([]byte("bad open"))
 		return
+	}
+	if len(l.conns) == cap(l.conns) {
+		l.sweep()
 	}
 	if len(l.conns) == cap(l.conns) { // only Accept can change that, by making room
 		_ = m.Respond([]byte("busy"))
@@ -485,6 +533,7 @@ func (l *Listener) opened(m *nats.Msg) {
 		return
 	}
 	c.name = name
+	c.allow(early)
 	reply := &nats.Msg{Data: []byte("ok")}
 	if negotiated {
 		reply.Header = offer()
@@ -496,10 +545,34 @@ func (l *Listener) opened(m *nats.Msg) {
 	l.conns <- c
 }
 
+// sweep drops the streams that ended while they waited for Accept. Only take
+// adds any, so the rest have room.
+func (l *Listener) sweep() {
+	for range len(l.conns) {
+		select {
+		case c := <-l.conns:
+			if c.over() {
+				_ = c.Close()
+			} else {
+				l.conns <- c
+			}
+		default: // the rest are accepted
+			return
+		}
+	}
+}
+
+// Accept returns the next stream. Once the listener is closed, it returns none.
 func (l *Listener) Accept() (net.Conn, error) {
+	select {
+	case <-l.done:
+		return nil, l.err
+	default:
+	}
 	select {
 	case c, ok := <-l.conns:
 		if ok {
+			c.allow(unread)
 			return c, nil
 		}
 	case <-l.done:

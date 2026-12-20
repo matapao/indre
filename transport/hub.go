@@ -33,7 +33,7 @@ func ConnectHub(address string, opts ...nats.Option) (*nats.Conn, error) {
 		return nil, err
 	}
 	// The client's default handler logs subject names, including stream IDs, and its default queue takes half a
-	// megabyte for each subscription, so for each stream. This one holds a window twice over, and all opens.
+	// megabyte for each subscription, so for each stream. This one holds a window many times over, and all opens.
 	all := []nats.Option{nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}), nats.PermissionErrOnSubscribe(true),
 		nats.SyncQueueLen(2 * opens)}
 	all = append(all, opts...)
