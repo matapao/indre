@@ -135,10 +135,61 @@ func TestGatewayHandsAConnectionOver(t *testing.T) {
 	}
 }
 
-// Where its TLS ends at the gateway, a caller can tell an answer that was cut
-// short from one that ended.
+// A host that doesn't accept yet has answered those who wait, until there are
+// too many. One that stops ends those nobody took.
+func TestStreamsWaitForAccept(t *testing.T) {
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gw := connect()
+	waiting := make([]net.Conn, unaccepted)
+	for i := range waiting {
+		if waiting[i], err = Dial(ctx, gw, "h1h1h1h1", nil); err != nil {
+			t.Fatalf("stream %d: %v", i, err)
+		}
+	}
+	if _, err := Dial(ctx, gw, "h1h1h1h1", nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("one too many: %v", err)
+	}
+	if c, err := ln.Accept(); err != nil || c.Close() != nil {
+		t.Fatal(err)
+	}
+	if waiting[0], err = Dial(ctx, gw, "h1h1h1h1", nil); err != nil {
+		t.Fatalf("after one was taken: %v", err)
+	}
+	_ = ln.Close()
+	for i, c := range waiting {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("stream %d after the host stopped: %v", i, err)
+		}
+	}
+}
+
+func TestGatewayRefusesRoutesToNowhere(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	for _, conf := range []GatewayConf{
+		{Routes: map[string]string{"a.example": "two.tokens"}}, {Routes: map[string]string{"A.example": "h1h1h1h1"}},
+		{Edge: map[string]string{"a..example": "h1h1h1h1"}}, {Edge: map[string]string{"a.example": "*"}},
+	} {
+		if err := Gateway(t.Context(), ln, nil, conf); err == nil || !strings.Contains(err.Error(), "no route") {
+			t.Errorf("%v: %v", conf, err)
+		}
+	}
+}
+
+// A caller can tell an answer that was cut short from one that ended, wherever
+// its TLS ends.
 func TestGatewayTellsACutFromAnEnd(t *testing.T) {
-	const name = "edge.example"
+	const name, passed = "edge.example", "fixed.example"
 	connect := hub(t)
 	ln, err := Listen(connect(), "h1h1h1h1")
 	if err != nil {
@@ -146,7 +197,7 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	cert, pool := selfSigned(t, name)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
+	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	for _, cut := range []bool{false, true} {
 		c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
@@ -172,7 +223,33 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 		}
 		_, _ = c.Close(), host.Close()
 	}
+	// TLS that passes unread, as far as the caller's socket shows it.
+	c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	go func() {
+		_ = tls.Client(peekWriter{c}, &tls.Config{ServerName: passed, MinVersion: tls.VersionTLS12}).HandshakeContext(t.Context())
+	}()
+	host, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := host.(*conn); ok {
+		h.reset()
+	}
+	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
+		t.Errorf("a passed stream that was cut: %v", err)
+	}
 }
+
+// peekWriter sends a TLS hello and reads nothing, so the test sees the socket.
+type peekWriter struct{ net.Conn }
+
+func (peekWriter) Read([]byte) (int, error) { return 0, io.EOF }
+func (peekWriter) Close() error             { return nil }
 
 func TestDialErrors(t *testing.T) {
 	connect := hub(t)

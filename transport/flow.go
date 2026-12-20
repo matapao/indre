@@ -40,13 +40,9 @@ func numbered(subject, key string, num uint64, data []byte) *nats.Msg {
 }
 
 // resetStream ends a stream at the peer that hears on subject: sequence zero,
-// which a peer without flow control reads as the end of what it is sent.
+// which an older peer reads as the end of what it is sent.
 func resetStream(nc *nats.Conn, subject string) {
-	if nc.HeadersSupported() {
-		_ = nc.PublishMsg(numbered(subject, seqHeader, 0, nil))
-	} else {
-		_ = nc.Publish(subject, nil)
-	}
+	_ = nc.PublishMsg(numbered(subject, seqHeader, 0, nil))
 }
 
 func (c *conn) send(data []byte) error {

@@ -77,8 +77,12 @@ type GatewayConf struct {
 }
 
 // Gateway passes each caller that connects to ln to the host its name routes
-// to, until ctx ends. It returns once the last of them is closed.
+// to, until ctx ends. It returns once the last of them is closed, or at once
+// for a fixed route that could never be followed.
 func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayConf) error {
+	if err := conf.check(); err != nil {
+		return err
+	}
 	table := conf.nameTable()
 	var tc *tls.Config
 	if conf.Cert != nil {
@@ -138,7 +142,7 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
-	here, gone := context.WithTimeout(ctx, streamLifetime) // ends as the connection closes, too
+	ctx, gone := context.WithTimeout(ctx, streamLifetime) // ends as the connection closes, too
 	defer gone()
 	octx, cancel := context.WithTimeout(ctx, opening)
 	defer cancel()
@@ -160,18 +164,18 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 	case pinControl:
 		t, err = dialControl(octx, nc, r.host, r.name, conf.ClientCertificate)
 	case endLocal:
-		serveOne(here, dev, conf.Local[r.name])
+		serveOne(ctx, dev, conf.Local[r.name])
 		return
 	}
 	if err != nil {
 		// Pages on the data channel know a host that is away by the connection
 		// that fails, so a status would be read as the host's own.
 		if r.kind == pinControl {
-			serveOne(here, dev, unopened(err))
+			serveOne(ctx, dev, unopened(err))
 		}
 		return
 	}
-	bridge(ctx, dev, t, streamLifetime)
+	bridge(ctx, c, dev, t)
 }
 
 // unopened answers for a host whose stream didn't open. The status alone says
@@ -192,12 +196,13 @@ func unopened(err error) http.Handler {
 	})
 }
 
-// bridge copies both ways until either end closes, the gateway stops or the
-// stream has lived its lifetime. Then both ends are closed. A caller whose TLS
-// ends here has its connection reset unless the host's end was in order:
-// otherwise an answer cut short could pass for the whole.
-func bridge(ctx context.Context, dev, t net.Conn, lifetime time.Duration) {
-	ctx, cancel := context.WithTimeout(ctx, lifetime)
+// bridge copies both ways between dev, which is c or the TLS on it, and t until
+// either end closes or ctx ends. Then both ends are closed. c is reset unless
+// the host's end was in order: many callers take a TLS connection that closes
+// without its alert for one that ended, so an answer cut short could pass for
+// the whole.
+func bridge(ctx context.Context, c, dev, t net.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var copies sync.WaitGroup
 	copies.Go(func() { defer cancel(); _, _ = io.Copy(t, dev) })
@@ -208,10 +213,11 @@ func bridge(ctx context.Context, dev, t net.Conn, lifetime time.Duration) {
 		whole.Store(err == nil)
 	})
 	<-ctx.Done()
-	if s, ok := dev.(*tls.Conn); ok && !whole.Load() {
-		if p, ok := s.NetConn().(replay); ok {
-			p.reset()
+	if !whole.Load() {
+		if l, ok := c.(interface{ SetLinger(int) error }); ok {
+			_ = l.SetLinger(0)
 		}
+		_ = c.Close()
 	}
 	_ = t.Close()
 	_ = dev.Close()
@@ -250,15 +256,6 @@ func (p replay) Read(b []byte) (int, error) { return p.r.Read(b) }
 func (p replay) Close() error {
 	defer p.gone()
 	return p.Conn.Close()
-}
-
-// reset closes it without an end. Many clients take a TLS connection that
-// closes without its alert for one that ended.
-func (p replay) reset() {
-	if c, ok := p.Conn.(interface{ SetLinger(int) error }); ok {
-		_ = c.SetLinger(0)
-	}
-	_ = p.Close()
 }
 
 // peek silences TLS alerts but preserves Close so HandshakeContext can interrupt a pending read.

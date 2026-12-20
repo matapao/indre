@@ -28,12 +28,17 @@ func NewName(host, zone string) string {
 
 // HostOf is the host a name under zone routes to: false for any other name.
 func HostOf(name, zone string) (string, bool) {
-	label, ok := strings.CutSuffix(strings.ToLower(name), "."+strings.ToLower(zone))
-	if !ok || zone == "" || len(label) <= randLen || strings.Trim(label[:randLen], randLetters) != "" {
+	return hostAfter("", name, zone)
+}
+
+// hostAfter is the host after a random part and sep in a name under zone.
+func hostAfter(sep, name, zone string) (string, bool) {
+	rest, ok := strings.CutSuffix(strings.ToLower(name), "."+strings.ToLower(zone))
+	if !ok || zone == "" || len(rest) <= randLen || strings.Trim(rest[:randLen], randLetters) != "" {
 		return "", false
 	}
-	host := label[randLen:]
-	return host, ValidHost(host)
+	host, ok := strings.CutPrefix(rest[randLen:], sep)
+	return host, ok && ValidHost(host)
 }
 
 // ValidName is a name a caller may ask for: labels of 1 to 63 lower-case
@@ -62,13 +67,5 @@ func NewSealedName(host, zone string) string {
 // SealedHostOf is the host a sealed name under zone routes to: false for any
 // other name (an old one-label name among them).
 func SealedHostOf(name, zone string) (string, bool) {
-	rest, ok := strings.CutSuffix(strings.ToLower(name), "."+strings.ToLower(zone))
-	if !ok || zone == "" {
-		return "", false
-	}
-	r, host, ok := strings.Cut(rest, ".")
-	if !ok || len(r) != randLen || strings.Trim(r, randLetters) != "" {
-		return "", false
-	}
-	return host, ValidHost(host)
+	return hostAfter(".", name, zone)
 }

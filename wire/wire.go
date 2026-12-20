@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/matapao/indre/port"
@@ -172,21 +173,14 @@ func (m *Mux) Receive(b []byte) (uint32, error) {
 	return id, nil
 }
 
-func pop[T any](q *[]T) T {
-	f := (*q)[0]
-	var zero T
-	(*q)[0] = zero
-	*q = (*q)[1:]
-	return f
-}
-
 // Read returns the next frame, including a terminal frame, if one is ready.
 func (m *Mux) Read(id uint32) (port.Frame, bool) {
 	s := m.byID[id]
 	if s == nil || len(s.in) == 0 {
 		return port.Frame{}, false
 	}
-	f := pop(&s.in)
+	f := s.in[0]
+	s.in = slices.Delete(s.in, 0, 1)
 	s.grant += cost(f)
 	return f, true
 }
@@ -206,7 +200,8 @@ func (m *Mux) Next() ([]byte, bool) {
 			return encode(s.id, f), true
 		}
 		if ready {
-			out := pop(&s.out)
+			out := s.out[0]
+			s.out = slices.Delete(s.out, 0, 1)
 			s.queued -= out.cost
 			s.sent += out.cost
 			s.preferData = false

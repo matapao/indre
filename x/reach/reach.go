@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -71,12 +72,7 @@ func (w Where) Allows(a netip.Addr) bool {
 	if a.Is6() && !internet6.Contains(a) || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() {
 		return false
 	}
-	for _, p := range unrouted {
-		if p.Contains(a) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(unrouted, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 // connecting is how long a connection, and then its TLS, may take to open.

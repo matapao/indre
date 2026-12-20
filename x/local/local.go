@@ -147,8 +147,7 @@ func start(c Config, o *server.Options) (*Broker, error) {
 		o.Users = append(o.Users, &server.User{
 			Account: a, Username: account, Password: rand.Text(), AllowedConnectionTypes: map[string]struct{}{"IN_PROCESS": {}},
 			Permissions: &server.Permissions{Subscribe: allow(open, up), Publish: allow(down),
-				// An answer comes once Accept has the stream, so this is longer than anyone waits for that.
-				Response: &server.ResponsePermission{MaxMsgs: 1, Expires: 10 * time.Minute}},
+				Response: &server.ResponsePermission{MaxMsgs: 1, Expires: 5 * time.Second}},
 		})
 		if peer != nil {
 			peer.Account = a
@@ -178,7 +177,7 @@ func start(c Config, o *server.Options) (*Broker, error) {
 			continue
 		}
 		nc, err := nats.Connect("", nats.InProcessServer(s), nats.UserInfo(u.Username, u.Password),
-			nats.NoReconnect(), nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
+			nats.NoReconnect(), nats.SyncQueueLen(2048), nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
 		if err != nil {
 			_ = b.Close()
 			return nil, err

@@ -141,9 +141,6 @@ type Session struct {
 
 // Open binds local names without exports or imports.
 func (t *Table) Open(installation string, names []string) (*Session, error) {
-	if len(names) > ownWires {
-		return nil, ErrLimit
-	}
 	requests := make([]Binding, len(names))
 	for i, name := range names {
 		requests[i].Name = name

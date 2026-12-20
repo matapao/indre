@@ -108,9 +108,14 @@ func (c *conn) watch() {
 
 func (c *conn) interrupted() {
 	if c.err == nil {
-		c.reset()
+		c.fail(net.ErrClosed)
 	}
-	c.finish(net.ErrClosed)
+}
+
+// fail ends the stream here and tells the peer.
+func (c *conn) fail(err error) {
+	c.reset()
+	c.finish(err)
 }
 
 // reset tells the peer the stream is over when it cannot end in order: the
@@ -203,8 +208,7 @@ func (c *conn) Read(p []byte) (int, error) {
 		f.owe = false
 		f.read++
 		if err := c.publish(ackHeader, f.read, nil); err != nil {
-			c.reset()
-			c.finish(err)
+			c.fail(err)
 		}
 	}
 	return n, nil
@@ -262,8 +266,7 @@ func (c *conn) write(p []byte) error {
 		default:
 			err := c.send(p)
 			if err != nil {
-				c.reset()
-				c.finish(err)
+				c.fail(err)
 			}
 			return err
 		}
@@ -357,10 +360,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 		return nil, err
 	}
 	open, _, _ := subjects(channel, host)
-	request := &nats.Msg{Subject: open, Data: append([]byte(s), first...)}
-	if nc.HeadersSupported() {
-		request.Header = offer()
-	}
+	request := &nats.Msg{Subject: open, Data: append([]byte(s), first...), Header: offer()}
 	res, err := nc.RequestMsgWithContext(ctx, request)
 	if err == nil && string(res.Data) != "ok" {
 		_ = in.Unsubscribe()
@@ -372,11 +372,11 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	}
 	var c *conn
 	if err == nil {
-		c, err = stream(nc, prefix+".up", in, nil, offered(request) && offered(res))
+		c, err = stream(nc, prefix+".up", in, nil, offered(res))
 	}
 	if err != nil {
-		// The host may hold the stream, its answer late or this end away: end it there too. One that takes
-		// it later has it until its own idle limit.
+		// The host may hold the stream, its answer late or this end away: end it there too. One that was
+		// stalled, and takes it later, has it until its own idle limit.
 		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
 		return nil, err
@@ -384,9 +384,14 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	return c, nil
 }
 
-// opens is how many openings may wait for a host that is slow to take them.
-// One more is lost, and its gateway is told nothing until its own deadline.
-const opens = 1024
+const (
+	// opens is how many openings a stalled host's client keeps for it. One
+	// more is lost, and its gateway hears nothing until its own deadline.
+	opens = 1024
+	// unaccepted is how many streams may wait for Accept, each with a window
+	// of data at most. One more is refused.
+	unaccepted = 128
+)
 
 // Listener is a host's end: each stream a gateway opens is a connection.
 type Listener struct {
@@ -411,7 +416,7 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 	if !hostToken(host) {
 		return nil, nats.ErrBadSubject
 	}
-	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn), done: make(chan struct{})}
+	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan net.Conn, unaccepted), done: make(chan struct{})}
 	open, _, _ := subjects(channel, host)
 	sub, err := nc.SubscribeSync(open)
 	if err != nil {
@@ -433,6 +438,12 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 
 // take runs until the subscription or the client ends.
 func (l *Listener) take() {
+	defer func() { // what nobody accepted
+		close(l.conns)
+		for c := range l.conns {
+			_ = c.Close()
+		}
+	}()
 	for {
 		m, err := l.open.NextMsgWithContext(context.Background())
 		switch {
@@ -450,19 +461,22 @@ func (l *Listener) opened(m *nats.Msg) {
 		_ = m.Respond([]byte("bad open"))
 		return
 	}
-	prefix := l.channel + "." + l.host + "." + string(m.Data[:streamLen])
-	in, err := l.nc.SubscribeSync(prefix + ".up")
-	if err != nil {
-		_ = m.Respond([]byte("no stream"))
+	if len(l.conns) == cap(l.conns) { // only Accept can change that, by making room
+		_ = m.Respond([]byte("busy"))
 		return
 	}
 	first, name := m.Data[streamLen:], ""
 	if len(first) > 0 && first[0] == '/' {
 		if name, first = string(first[1:]), nil; !ValidName(name) {
-			_ = in.Unsubscribe()
 			_ = m.Respond([]byte("bad open"))
 			return
 		}
+	}
+	prefix := l.channel + "." + l.host + "." + string(m.Data[:streamLen])
+	in, err := l.nc.SubscribeSync(prefix + ".up")
+	if err != nil {
+		_ = m.Respond([]byte("no stream"))
+		return
 	}
 	negotiated := offered(m)
 	c, err := stream(l.nc, prefix+".down", in, first, negotiated)
@@ -479,20 +493,19 @@ func (l *Listener) opened(m *nats.Msg) {
 		_ = c.Close()
 		return
 	}
-	select {
-	case l.conns <- c:
-	case <-l.done:
-		_ = c.Close()
-	}
+	l.conns <- c
 }
 
 func (l *Listener) Accept() (net.Conn, error) {
 	select {
-	case c := <-l.conns:
-		return c, nil
+	case c, ok := <-l.conns:
+		if ok {
+			return c, nil
+		}
 	case <-l.done:
-		return nil, l.err
 	}
+	<-l.done
+	return nil, l.err
 }
 
 func (l *Listener) Close() error {

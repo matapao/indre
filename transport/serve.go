@@ -4,8 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -14,47 +12,30 @@ import (
 // handler that takes c over, as for a WebSocket, has it until ctx ends.
 func serveOne(ctx context.Context, c net.Conn, h http.Handler) {
 	defer func() { _ = c.Close() }() // also when ctx ended before it was served
-	l := &oneConn{c: c, done: make(chan struct{})}
-	var taken atomic.Bool
+	l := &oneConn{addr: c.LocalAddr(), conn: make(chan net.Conn, 1), done: ctx.Done()}
+	l.conn <- c
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: hello, ReadTimeout: hello, WriteTimeout: time.Minute,
-		IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
-		ConnState: func(_ net.Conn, st http.ConnState) {
-			if st == http.StateHijacked {
-				taken.Store(true)
-			}
-			if st == http.StateClosed || st == http.StateHijacked {
-				l.end()
-			}
-		}}
+		IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
 	_ = srv.Serve(l)
-	if taken.Load() {
-		<-ctx.Done()
-	}
 }
 
-// oneConn is a listener of one connection.
+// oneConn is a listener of one connection, until done.
 type oneConn struct {
-	c    net.Conn
-	once sync.Once
-	took bool
-	mu   sync.Mutex
-	done chan struct{}
+	addr net.Addr
+	conn chan net.Conn
+	done <-chan struct{}
 }
 
 func (l *oneConn) Accept() (net.Conn, error) {
-	l.mu.Lock()
-	if !l.took {
-		l.took = true
-		l.mu.Unlock()
-		return l.c, nil
+	select {
+	case c := <-l.conn:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
 	}
-	l.mu.Unlock()
-	<-l.done
-	return nil, net.ErrClosed
 }
 
-func (l *oneConn) end()           { l.once.Do(func() { close(l.done) }) }
-func (l *oneConn) Close() error   { l.end(); return nil }
-func (l *oneConn) Addr() net.Addr { return l.c.LocalAddr() }
+func (l *oneConn) Close() error   { return nil }
+func (l *oneConn) Addr() net.Addr { return l.addr }

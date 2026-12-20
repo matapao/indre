@@ -1,6 +1,9 @@
 package transport
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // A row couples its TLS handling to the only channel it may use.
 type routeKind string
@@ -32,14 +35,25 @@ func (table nameTable) lookup(sni string) route {
 	return route{}
 }
 
+func (conf GatewayConf) check() error {
+	if conf.Control {
+		return nil
+	}
+	for _, fixed := range []map[string]string{conf.Routes, conf.Edge} {
+		for name, host := range fixed {
+			if !ValidName(name) || !hostToken(host) {
+				return fmt.Errorf("no route from %q to %q", name, host)
+			}
+		}
+	}
+	return nil
+}
+
 // nameTable expands the flags once at startup. The first match wins, so
 // neither a public name nor a local one can terminate a sealed name's TLS.
 func (conf GatewayConf) nameTable() nameTable {
 	zone := func(suffix string, parse func(string, string) (string, bool)) func(string) (string, bool) {
-		return func(name string) (string, bool) {
-			host, ok := parse(name, suffix)
-			return host, ok && ValidName(name)
-		}
+		return func(name string) (string, bool) { return parse(name, suffix) }
 	}
 	connector := zone(conf.ConnZone, HostOf)
 	if conf.Control {
@@ -54,7 +68,7 @@ func (conf GatewayConf) nameTable() nameTable {
 	}
 	edge := func(name string) (string, bool) {
 		host, ok := conf.Edge[name]
-		return host, ok && ValidName(name)
+		return host, ok
 	}
 	return nameTable{
 		{fixed, passTunnel},

@@ -32,8 +32,10 @@ func ConnectHub(address string, opts ...nats.Option) (*nats.Conn, error) {
 	if err := CheckHub(address); err != nil {
 		return nil, err
 	}
-	// The client's default handler logs subject names, including stream IDs.
-	all := []nats.Option{nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}), nats.PermissionErrOnSubscribe(true)}
+	// The client's default handler logs subject names, including stream IDs, and its default queue takes half a
+	// megabyte for each subscription, so for each stream. This one holds a window twice over, and all opens.
+	all := []nats.Option{nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}), nats.PermissionErrOnSubscribe(true),
+		nats.SyncQueueLen(2 * opens)}
 	all = append(all, opts...)
 	if strings.HasPrefix(address, "tls://") {
 		all = append(all, hubTLS)

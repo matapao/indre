@@ -394,7 +394,9 @@ func TestStreamLifetime(t *testing.T) {
 	host, gateway := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close(); _ = host.Close(); _ = dev.Close(); _ = gateway.Close() })
 	done := make(chan struct{})
-	go func() { bridge(t.Context(), dev, gateway, 0); close(done) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	go func() { bridge(ctx, dev, dev, gateway); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
