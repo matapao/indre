@@ -42,4 +42,4 @@ The second TLS on the control channel takes version 1.3 alone.
 
 **Proved by** `tunnel_test.go` (TLS and HTTP through a stream, refusals, deadlines, reconnects, a lost message, an abandoned opening), `flow_test.go` (credit, a slow reader, an end without the headers), `routes_test.go`, `names_test.go` and `sealed_test.go` (which name goes where, and which row wins), `control_test.go` (a host with another key is refused) and `faults_test.go` (what each end is told when the other or the hub is gone, the bounds, the hub's TLS floor, a renewed certificate).
 
-Next: [x/local](../x/local/README.md) runs the same streams without a hub.
+Next: [x/pipe](../x/pipe/README.md) joins two ports inside a process.

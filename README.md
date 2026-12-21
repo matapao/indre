@@ -12,7 +12,6 @@ indre is the mechanism that ytre, the shell for web apps in the browser, is buil
 | [group](group/README.md) | Who gets a message, and the sender's authenticated identity |
 | [mount](mount/README.md) | Names for each installation, with limits and approved imports |
 | [transport](transport/README.md) | Streams over NATS, gateway routes and the pinned control channel |
-| [x/local](x/local/README.md) | A NATS server inside the process, for private Wi-Fi and a link to a hub |
 | [x/pipe](x/pipe/README.md) | Two ports joined inside a process, with a rule for when one is full |
 | [x/reach](x/reach/README.md) | A program's own HTTP connections, out and in, with the same guards on each |
 
