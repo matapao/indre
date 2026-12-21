@@ -8,6 +8,7 @@ indre is the mechanism that ytre, the shell for web apps in the browser, is buil
 | --- | --- |
 | [port](port/README.md) | The frame that moves inside a process, and the bounded queue it waits in |
 | [wire](wire/README.md) | Many flow-controlled streams on one socket |
+| [event](event/README.md) | One CloudEvent in JSON, read strictly, its data passed through as bytes |
 | [group](group/README.md) | Who gets a message, and the sender's authenticated identity |
 | [mount](mount/README.md) | Names for each installation, with limits and approved imports |
 | [transport](transport/README.md) | Streams over NATS, gateway routes and the pinned control channel |

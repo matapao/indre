@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudevents/sdk-go/v2/event"
+	"github.com/matapao/indre/event"
 )
 
 func TestRecipients(t *testing.T) {
@@ -41,25 +41,23 @@ func TestRecipients(t *testing.T) {
 }
 
 func TestSender(t *testing.T) {
-	in := event.New()
-	in.SetSource("/elsewhere")
-	in.SetType("send")
-	in.SetExtension("inreplyto", "spoof")
-	in.SetExtension("from", 99)
-	in.SetExtension("channel", 23)
-	if err := in.SetData(event.ApplicationJSON, map[string]int{"n": 7}); err != nil {
+	in, err := event.Decode([]byte(`{"specversion":"1.0","id":"1","source":"/elsewhere","type":"send",` +
+		`"inreplyto":"spoof","from":99,"channel":23,"data":{ "n": 7 }}`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	out := Message(in, "/here", "message", 4)
-	ext := out.Extensions()
-	if out.Type() != "message" || out.Source() != "/here/members/4" || ext["from"] != int32(4) || ext["inreplyto"] != nil {
-		t.Fatalf("untrusted identity or reply survived: %v", out)
+	from, _ := out.Text("from")
+	if _, spoofed := out.Text("inreplyto"); out.Type != "message" || out.Source != "/here/members/4" || from != "4" || spoofed {
+		t.Fatalf("untrusted identity or reply survived: %+v", out)
 	}
-	if ext["channel"] != int32(23) || string(out.Data()) != string(in.Data()) || in.Extensions()["inreplyto"] != "spoof" || in.Source() != "/elsewhere" {
+	channel, _ := out.Text("channel")
+	reply, _ := in.Text("inreplyto")
+	if channel != "23" || string(out.Data) != `{ "n": 7 }` || reply != "spoof" || in.Source != "/elsewhere" {
 		t.Fatal("stamping changed the input or the payload")
 	}
-	if out := Message(in, "/rooms/100%", "message", 4); out.Source() != "" {
-		t.Fatalf("a source that can't be set left %q", out.Source())
+	if out := Message(in, "/rooms/100%", "message", 4); out.Source != "" {
+		t.Fatalf("a source that can't be set left %q", out.Source)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/cloudevents/sdk-go/v2/event"
+	"github.com/matapao/indre/event"
 )
 
 // Members is a view held under the caller's lock. The callback must enqueue
@@ -47,11 +47,13 @@ func (m Members[T]) Send(to string, from, leader int, deliver func(T)) error {
 // event or the application data. Only the server can issue replies.
 func Message(e event.Event, source, kind string, from int) event.Event {
 	out := e.Clone()
-	out.SetExtension("inreplyto", nil)
-	out.SetType(kind)
-	out.SetSource("") // one that can't be set leaves none, never the sender's own
-	out.SetSource(source + "/members/" + strconv.Itoa(from))
-	out.SetExtension("from", from)
+	_ = out.SetExtension("inreplyto", nil)
+	out.Type = kind
+	out.Source = source + "/members/" + strconv.Itoa(from)
+	if !event.Reference(out.Source) {
+		out.Source = "" // none, never the sender's own
+	}
+	_ = out.SetExtension("from", from)
 	return out
 }
 
