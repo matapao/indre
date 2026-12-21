@@ -25,8 +25,8 @@ const (
 	// Public is the internet alone: nothing on this computer, on its networks
 	// or not routed on the internet.
 	Public Where = iota
-	// Computer is this computer alone.
-	Computer
+	// Loopback is this computer alone.
+	Loopback
 	// Anywhere is every address, and through the proxy the environment names.
 	Anywhere
 )
@@ -61,7 +61,7 @@ func (w Where) Allows(a netip.Addr) bool {
 		return false
 	case w == Anywhere:
 		return true
-	case w == Computer:
+	case w == Loopback:
 		return a.IsLoopback()
 	case w != Public:
 		return false
@@ -141,13 +141,13 @@ func (w Where) Transport() *http.Transport {
 // Client asks with t, with one deadline for the whole answer. A redirect is
 // the answer, not an instruction: what follows one decides that itself.
 func Client(t http.RoundTripper, within time.Duration) *http.Client {
-	return &http.Client{Transport: t, Timeout: within, CheckRedirect: Stay}
+	return &http.Client{Transport: t, Timeout: within, CheckRedirect: NoRedirect}
 }
 
-// Stay follows no redirect.
-func Stay(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+// NoRedirect follows no redirect.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Listen takes connections on address from those from allows, or from anyone
+// Listen accepts connections on address from those from allows, or from anyone
 // when it is nil, and at most most at once. Another is closed as it comes,
 // and answered nothing.
 func Listen(ctx context.Context, address string, most int, from func(netip.Addr) bool) (net.Listener, error) {
@@ -158,46 +158,47 @@ func Listen(ctx context.Context, address string, most int, from func(netip.Addr)
 	if err != nil {
 		return nil, err
 	}
-	return &door{Listener: ln, from: from, room: make(chan struct{}, most)}, nil
+	return &listener{Listener: ln, from: from, slots: make(chan struct{}, most)}, nil
 }
 
-type door struct {
+// listener accepts at most cap(slots) connections at once.
+type listener struct {
 	net.Listener
-	from func(netip.Addr) bool
-	room chan struct{}
+	from  func(netip.Addr) bool
+	slots chan struct{}
 }
 
-func (d *door) Accept() (net.Conn, error) {
+func (l *listener) Accept() (net.Conn, error) {
 	for {
-		c, err := d.Listener.Accept()
+		c, err := l.Listener.Accept()
 		if err != nil {
 			return nil, err
 		}
 		tcp, isTCP := c.(*net.TCPConn)
 		peer, known := c.RemoteAddr().(*net.TCPAddr)
-		if !isTCP || !known || d.from != nil && !d.from(peer.AddrPort().Addr().Unmap().WithZone("")) {
+		if !isTCP || !known || l.from != nil && !l.from(peer.AddrPort().Addr().Unmap().WithZone("")) {
 			_ = c.Close()
 			continue
 		}
 		select {
-		case d.room <- struct{}{}:
-			return &Visit{TCPConn: tcp, leave: sync.OnceFunc(func() { <-d.room })}, nil
+		case l.slots <- struct{}{}:
+			return &Conn{TCPConn: tcp, release: sync.OnceFunc(func() { <-l.slots })}, nil
 		default:
 			_ = c.Close()
 		}
 	}
 }
 
-// Visit is a connection a listener took. It holds its place until it closes.
-type Visit struct {
+// Conn is a connection a listener accepted. It holds its slot until it closes.
+type Conn struct {
 	*net.TCPConn
-	leave func()
+	release func()
 }
 
-// Close ends the connection and gives its place to the next.
-func (v *Visit) Close() error {
-	defer v.leave()
-	return v.TCPConn.Close()
+// Close ends the connection and frees its slot.
+func (c *Conn) Close() error {
+	defer c.release()
+	return c.TCPConn.Close()
 }
 
 // Server answers with h, giving up on a request whose head takes 30 seconds

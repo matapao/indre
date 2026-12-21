@@ -573,7 +573,7 @@ func TestCancelGatewayHello(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { pass(ctx, dev, nil, nil, nil, GatewayConf{}); close(done) }()
+	go func() { forward(ctx, dev, nil, nil, nil, GatewayConf{}); close(done) }()
 	if _, err := peer.Write([]byte{22}); err != nil {
 		t.Fatal(err)
 	}
@@ -585,30 +585,30 @@ func TestCancelGatewayHello(t *testing.T) {
 	}
 }
 
-// awayDialer connects once; then the hub is away, until the test ends.
-type awayDialer struct {
+// droppingDialer connects once; then the hub is unreachable, until the test ends.
+type droppingDialer struct {
 	attempts atomic.Int32
-	away     chan struct{}
+	dropped  chan struct{}
 }
 
-func (d *awayDialer) Dial(network, address string) (net.Conn, error) {
+func (d *droppingDialer) Dial(network, address string) (net.Conn, error) {
 	switch d.attempts.Add(1) {
 	case 1:
 		return (&net.Dialer{}).Dial(network, address)
 	case 2:
-		close(d.away)
+		close(d.dropped)
 	}
-	return nil, errors.New("the hub is away")
+	return nil, errors.New("the hub is unreachable")
 }
 
-// An open a host takes while its client is away, its stream dead from the
+// An open a host accepts while its client is disconnected, its stream dead from the
 // start, is refused: the gateway never bridges a device to it.
-func TestOpenWhileAwayIsRefused(t *testing.T) {
+func TestOpenWhileDisconnectedIsRefused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	newConn := hub(t)
 	gw := newConn()
-	d := &awayDialer{away: make(chan struct{})}
+	d := &droppingDialer{dropped: make(chan struct{})}
 	host, err := ConnectHub(gw.ConnectedUrl(), nats.SetCustomDialer(d), nats.ReconnectWait(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +619,7 @@ func TestOpenWhileAwayIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	// An open as it waited in the host's subscription when its client went away.
+	// An open as it waited in the host's subscription when its client disconnected.
 	probe, err := gw.SubscribeSync("probe")
 	if err != nil {
 		t.Fatal(err)
@@ -639,7 +639,7 @@ func TestOpenWhileAwayIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-d.away:
+	case <-d.dropped:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -688,6 +688,6 @@ func TestAbandonedOpenEndsAtTheHost(t *testing.T) {
 	}
 	m, err := up.NextMsgWithContext(ctx)
 	if err != nil || len(m.Data) != 0 || m.Header.Get(seqHeader) != "0" {
-		t.Fatalf("the host heard %v, %v", m, err)
+		t.Fatalf("the host received %v, %v", m, err)
 	}
 }

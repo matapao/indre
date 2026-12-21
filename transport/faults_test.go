@@ -162,7 +162,7 @@ func TestStreamsWaitForAccept(t *testing.T) {
 	if waiting[0], err = Dial(ctx, gw, "h1h1h1h1", nil); err != nil {
 		t.Fatalf("after one was taken: %v", err)
 	}
-	// One that ended while it waited gives its place to the next, once the host has heard of it.
+	// One that ended while it waited frees its slot for the next, once the host has learned of it.
 	_ = waiting[5].Close()
 	for {
 		if waiting[5], err = Dial(ctx, gw, "h1h1h1h1", nil); err == nil {
@@ -254,7 +254,7 @@ func TestDialBeforeTheHub(t *testing.T) {
 	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := Dial(short, nc, "h1h1h1h1", nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("while the hub is away: %v", err)
+		t.Errorf("while the hub is unreachable: %v", err)
 	}
 	close(hold)
 	long, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -287,9 +287,9 @@ func TestGatewayRefusesRoutesToNowhere(t *testing.T) {
 	}
 }
 
-// A caller can tell an answer that was cut short from one that ended, wherever
-// its TLS ends.
-func TestGatewayTellsACutFromAnEnd(t *testing.T) {
+// A caller can tell a stream the host reset from one it ended, wherever its
+// TLS ends.
+func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 	const name, passed = "edge.example", "fixed.example"
 	connect := hub(t)
 	ln, err := Listen(connect(), "h1h1h1h1")
@@ -300,7 +300,7 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 	cert, pool := selfSigned(t, name)
 	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
-	for _, cut := range []bool{false, true} {
+	for _, reset := range []bool{false, true} {
 		c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
 		if err != nil {
 			t.Fatal(err)
@@ -318,13 +318,13 @@ func TestGatewayTellsACutFromAnEnd(t *testing.T) {
 		if _, err := io.ReadFull(c, got); err != nil || string(got) != "an answer" {
 			t.Fatalf("%q %v", got, err)
 		}
-		if c, ok := host.(*conn); ok && cut {
+		if c, ok := host.(*conn); ok && reset {
 			c.reset()
 		} else {
 			_ = host.Close()
 		}
-		if n, err := c.Read(got); n != 0 || errors.Is(err, io.EOF) == cut {
-			t.Errorf("cut %v: %d %v", cut, n, err)
+		if n, err := c.Read(got); n != 0 || errors.Is(err, io.EOF) == reset {
+			t.Errorf("reset %v: %d %v", reset, n, err)
 		}
 		_, _ = c.Close(), host.Close()
 	}
@@ -383,7 +383,7 @@ func TestGatewayCallerEndsFirst(t *testing.T) {
 	if err := c.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
-	answer := strings.Repeat("an answer ", chunk) // more than a window, so the caller's end is heard long before it
+	answer := strings.Repeat("an answer ", chunk) // more than a window, so the caller's end is received long before it
 	go func() { _, _ = io.WriteString(host, answer); _ = host.Close() }()
 	if got, err := io.ReadAll(c); err != nil || string(got) != answer {
 		t.Errorf("%d of %d: %v", len(got), len(answer), err)
@@ -408,7 +408,7 @@ func TestBridgeEndsAfterItsCaller(t *testing.T) {
 	})
 }
 
-// A host whose stream can end one way hears the caller's end, and the
+// A host whose stream can end one way receives the caller's end, and the
 // bridge ends as soon as the host does.
 func TestBridgePassesTheEndOn(t *testing.T) {
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -442,7 +442,7 @@ func TestBridgePassesTheEndOn(t *testing.T) {
 			t.Errorf("held for %v", took)
 		}
 	case <-time.After(rest):
-		t.Fatal("the host never heard the caller's end")
+		t.Fatal("the host never received the caller's end")
 	}
 }
 

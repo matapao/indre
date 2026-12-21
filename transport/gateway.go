@@ -102,7 +102,7 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 	if most <= 0 {
 		most = atOnce
 	}
-	room := make(chan struct{}, most)
+	slots := make(chan struct{}, most)
 	var wait time.Duration
 	for {
 		c, err := ln.Accept()
@@ -124,10 +124,10 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 		}
 		wait = 0
 		select {
-		case room <- struct{}{}:
+		case slots <- struct{}{}:
 			open.Go(func() {
-				defer func() { <-room }()
-				pass(ctx, c, nc, table, tc, conf)
+				defer func() { <-slots }()
+				forward(ctx, c, nc, table, tc, conf)
 			})
 		default:
 			_ = c.Close()
@@ -135,9 +135,9 @@ func Gateway(ctx context.Context, ln net.Listener, nc *nats.Conn, conf GatewayCo
 	}
 }
 
-// pass reads the caller's TLS hello for its name, opens a stream to the host,
+// forward reads the caller's TLS hello for its name, opens a stream to the host,
 // and copies both ways until either end closes.
-func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *tls.Config, conf GatewayConf) {
+func forward(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *tls.Config, conf GatewayConf) {
 	defer func() { _ = c.Close() }()
 	_ = c.SetReadDeadline(time.Now().Add(hello))
 	name, read := serverName(ctx, c)
@@ -172,7 +172,7 @@ func pass(ctx context.Context, c net.Conn, nc *nats.Conn, table nameTable, tc *t
 		return
 	}
 	if err != nil {
-		// Pages on the data channel know a host that is away by the connection
+		// Pages on the data channel know a host that is disconnected by the connection
 		// that fails, so a status would be read as the host's own.
 		if r.kind == pinControl {
 			serveOne(ctx, dev, unopened(err))
@@ -213,7 +213,7 @@ func bridge(ctx context.Context, c, dev, t net.Conn) {
 	copies.Go(func() {
 		defer cancel()
 		if _, err := io.Copy(t, dev); err == nil {
-			// Where the TLS to the host is ours, the host hears the end too,
+			// Where the TLS to the host is ours, the host receives the end too,
 			// so a connection the caller has left ends at once.
 			if w, ok := t.(interface{ CloseWrite() error }); ok {
 				_ = w.CloseWrite()

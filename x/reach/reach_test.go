@@ -21,7 +21,7 @@ import (
 func TestWhere(t *testing.T) {
 	for _, tc := range []struct {
 		address                    string
-		public, computer, anywhere bool
+		public, loopback, anywhere bool
 	}{
 		{"1.1.1.1", true, false, true},
 		{"2606:4700::1111", true, false, true},
@@ -57,13 +57,13 @@ func TestWhere(t *testing.T) {
 		{"2002:7f00:1::%lo0", false, false, true},
 	} {
 		a := netip.MustParseAddr(tc.address)
-		for w, want := range map[reach.Where]bool{reach.Public: tc.public, reach.Computer: tc.computer, reach.Anywhere: tc.anywhere} {
+		for w, want := range map[reach.Where]bool{reach.Public: tc.public, reach.Loopback: tc.loopback, reach.Anywhere: tc.anywhere} {
 			if got := w.Allows(a); got != want {
 				t.Errorf("%d allows %s: %v, want %v", w, a, got, want)
 			}
 		}
 	}
-	for _, w := range []reach.Where{reach.Public, reach.Computer, reach.Anywhere, -1, 99} {
+	for _, w := range []reach.Where{reach.Public, reach.Loopback, reach.Anywhere, -1, 99} {
 		if w.Allows(netip.Addr{}) || w != reach.Anywhere && w != reach.Public && w.Allows(netip.MustParseAddr("1.1.1.1")) {
 			t.Errorf("%d allows what it may not", w)
 		}
@@ -103,18 +103,18 @@ func TestDialChecksWhereItGoes(t *testing.T) {
 		if _, err := ask(t, client(t, reach.Public), address); !errors.Is(err, reach.ErrWhere) {
 			t.Errorf("the public client reached %s: %v", address, err)
 		}
-		if status, err := ask(t, client(t, reach.Computer), address); err != nil || status != http.StatusOK {
+		if status, err := ask(t, client(t, reach.Loopback), address); err != nil || status != http.StatusOK {
 			t.Errorf("%s: %v", address, err)
 		}
 	}
-	if status, err := ask(t, client(t, reach.Computer), srv.URL+"/elsewhere"); err != nil || status != http.StatusFound {
+	if status, err := ask(t, client(t, reach.Loopback), srv.URL+"/elsewhere"); err != nil || status != http.StatusFound {
 		t.Errorf("a redirect is the answer: %v", err)
 	}
 }
 
 func TestProxyOnlyWhereNothingIsPromised(t *testing.T) {
 	req := &http.Request{URL: &url.URL{Scheme: "https", Host: "example.com"}}
-	if reach.Public.Transport().Proxy != nil || reach.Computer.Transport().Proxy != nil {
+	if reach.Public.Transport().Proxy != nil || reach.Loopback.Transport().Proxy != nil {
 		t.Error("a proxy would connect where the client may not")
 	}
 	if p := reach.Anywhere.Transport().Proxy; p == nil {
@@ -130,7 +130,7 @@ func TestOldestTLS(t *testing.T) {
 	srv.Config.ErrorLog = nil
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	tr := reach.Computer.Transport()
+	tr := reach.Loopback.Transport()
 	t.Cleanup(tr.CloseIdleConnections)
 	tr.TLSClientConfig.RootCAs = x509.NewCertPool()
 	tr.TLSClientConfig.RootCAs.AddCert(srv.Certificate())
@@ -180,7 +180,7 @@ func TestListenHoldsItsBounds(t *testing.T) {
 		in := <-got
 		refused(dial(ln)) // one is all it holds
 		_ = in.Close()
-		_ = in.Close() // twice gives up one place
+		_ = in.Close() // twice frees one slot
 		refused(first)
 		dial(ln)
 		in = <-got

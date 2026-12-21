@@ -1,12 +1,12 @@
 # mount
 
-Gives each installation its own names. A session binds a fixed set of them, publishes on the exact ones and hears what matches, and the same name means something else in the next installation.
+Gives each installation its own names. A session binds a fixed set of them, publishes on the exact ones and receives what matches, and the same name means something else in the next installation.
 
 A name is words separated by dots, at most 255 characters. `*` matches one word and a final `>` matches the rest, and both match only inside the installation that bound them. A name crosses to another installation only when three things agree: the source exports that exact binding, the receiver binds it with `From` and `Resource`, and the host has put that pair in the approvals.
 
 **Promises**
 
-- An installation can't name, hear or reach another one's names without an approval for that exact name. A refused binding says only that it is unavailable.
+- An installation can't name, subscribe to or reach another one's names without an approval for that exact name. A refused binding says only that it is unavailable.
 - An import is read-only and can't be exported again. No subject list or routing goes with it.
 - `ReplaceApprovals` takes the whole approved set at once, and an invalid set changes nothing. Taking one away ends the sessions that used it and discards what they had waiting.
 - `OpenWith` binds every name asked for or none.

@@ -2,9 +2,9 @@
 
 Opens a program's own HTTP connections, out and in, so the guards on them are written once. Incubating.
 
-**Out.** `Where` says which addresses a connection may go to: `Public` is the internet alone, without the networks this computer is on, `Computer` this computer alone, `Anywhere` both and the networks in between. It is checked on the address the connection is made to, after the name is looked up, so a name can't point somewhere else in the meantime. `Transport` adds TLS 1.2 as the oldest version, 10 seconds to connect and 10 for TLS, and bounds on headers and idle connections. `Client` adds one deadline for the whole answer and returns a redirect as the answer.
+**Out.** `Where` says which addresses a connection may go to: `Public` is the internet alone, without the networks this computer is on, `Loopback` this computer alone, `Anywhere` both and the networks in between. It is checked on the address the connection is made to, after the name is looked up, so a name can't point somewhere else in the meantime. `Transport` adds TLS 1.2 as the oldest version, 10 seconds to connect and 10 for TLS, and bounds on headers and idle connections. `Client` adds one deadline for the whole answer and returns a redirect as the answer.
 
-**In.** `Listen` takes connections from the addresses its caller allows, up to a number its caller must give. Another is closed and answered nothing. `Server` bounds the time a request's head may take, its size, and how long a connection may be idle.
+**In.** `Listen` accepts connections from the addresses its caller allows, up to a number its caller must give. Another is closed and answered nothing. Each accepted connection holds one of those slots until it closes. `Server` bounds the time a request's head may take, its size, and how long a connection may be idle.
 
 **Promises**
 

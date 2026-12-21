@@ -12,7 +12,7 @@
 // Subjects, for a host named h and a stream s: the gateway asks tunnel.h.open
 // with s and either the stream's first bytes (the caller's TLS hello, so the
 // host's answer comes with the open's, a round trip sooner) or "/" and the
-// name, then sends on tunnel.h.s.up, and hears on tunnel.h.s.down. An empty
+// name, then sends on tunnel.h.s.up, and subscribes to tunnel.h.s.down. An empty
 // message ends a direction. Peers can agree on sequence numbers and a bounded
 // window in the NATS headers. The stream's bytes are unchanged.
 package transport
@@ -74,7 +74,7 @@ type conn struct {
 }
 
 // stream starts a stream's end on in, sending to out. It fails, unsubscribed
-// from in, while the client is away or in has no room for a window.
+// from in, while the client is disconnected or in has no room for a window.
 func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) (*conn, error) {
 	c := &conn{nc: nc, out: out, in: in, buf: first, most: unread,
 		reconnects: nc.Stats().Reconnects, status: nc.StatusChanged(nats.RECONNECTING, nats.DISCONNECTED, nats.CLOSED)}
@@ -415,7 +415,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 		c, err = stream(nc, prefix+".up", in, nil, offered(res))
 	}
 	if err != nil {
-		// The host may hold the stream, its answer late or this end away: end it there too. One that was
+		// The host may hold the stream, its answer late or this end disconnected: end it there too. One that was
 		// stalled, and takes it later, has it until its own idle limit.
 		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
@@ -426,7 +426,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 
 const (
 	// opens is how many openings a stalled host's client keeps for it. One
-	// more is lost, and its gateway hears nothing until its own deadline.
+	// more is lost, and its gateway receives nothing until its own deadline.
 	opens = 1024
 	// unaccepted is how many streams may wait for Accept, each with a window
 	// of data at most, or early from an end without flow control. One more is
@@ -469,7 +469,7 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 		return nil, err
 	}
 	l.open = sub
-	// Once the server has it an open comes; while the hub is away, the client
+	// Once the server has it an open comes; while the hub is unreachable, the client
 	// subscribes again as it reconnects.
 	if nc.IsConnected() {
 		_ = nc.Flush()

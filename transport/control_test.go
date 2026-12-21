@@ -55,8 +55,8 @@ func testControlChannel(t *testing.T, mutual bool) {
 
 	var mu sync.Mutex
 	answer := own // what the host's TLS answers with
-	var heard bytes.Buffer
-	if _, err := tap.Subscribe(">", func(m *nats.Msg) { mu.Lock(); heard.Write(m.Data); mu.Unlock() }); err != nil {
+	var seen bytes.Buffer
+	if _, err := tap.Subscribe(">", func(m *nats.Msg) { mu.Lock(); seen.Write(m.Data); mu.Unlock() }); err != nil {
 		t.Fatal(err)
 	}
 	cl, err := ListenControl(host, h)
@@ -167,10 +167,10 @@ func testControlChannel(t *testing.T, mutual bool) {
 		t.Fatalf("%d of the control edge's streams came on the data channel", n)
 	}
 	mu.Lock()
-	leaked := bytes.Contains(heard.Bytes(), []byte("secret-token")) || bytes.Contains(heard.Bytes(), []byte("deploy_app")) || heard.Len() == 0
+	leaked := bytes.Contains(seen.Bytes(), []byte("secret-token")) || bytes.Contains(seen.Bytes(), []byte("deploy_app")) || seen.Len() == 0
 	mu.Unlock()
 	if leaked {
-		t.Fatal("the hub read the connector's traffic, or heard none of it")
+		t.Fatal("the hub read the connector's traffic, or saw none of it")
 	}
 	if _, _, err := post(dataEdge, false); err == nil {
 		t.Fatal("a data edge reached the connector")

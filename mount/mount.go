@@ -253,8 +253,8 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 	}
 	targets := make([]target, 0, ownWires)
 	copies := map[string]int{s.installation: 1}
-	// hear adds the bindings of one installation's sessions that hear the source.
-	hear := func(installation string, space *namespace) {
+	// addReceivers adds the bindings of one installation's sessions that receive the source.
+	addReceivers := func(installation string, space *namespace) {
 		local := installation == s.installation
 		for dst := range space.sessions {
 			var slot uint32
@@ -272,11 +272,11 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 			}
 		}
 	}
-	hear(s.installation, own)
+	addReceivers(s.installation, own)
 	if source.Export { // and others, where the host approved it
 		for installation, space := range t.spaces {
 			if installation != s.installation && t.approved[Approval{s.installation, source.Name, installation}] {
-				hear(installation, space)
+				addReceivers(installation, space)
 			}
 		}
 	}

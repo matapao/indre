@@ -45,7 +45,7 @@ func numbered(subject, key string, num uint64, data []byte) *nats.Msg {
 	return &nats.Msg{Subject: subject, Header: nats.Header{key: {strconv.FormatUint(num, 10)}}, Data: data}
 }
 
-// resetStream ends a stream at the peer that hears on subject: sequence zero,
+// resetStream ends a stream at the peer subscribed to subject: sequence zero,
 // which an older peer reads as the end of what it is sent.
 func resetStream(nc *nats.Conn, subject string) {
 	_ = nc.PublishMsg(numbered(subject, seqHeader, 0, nil))
