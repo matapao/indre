@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
 
 func flowCheck(t *testing.T, err error) {
@@ -213,7 +212,7 @@ func TestUnreadWithoutFlow(t *testing.T) {
 	nc, peer := connect(), connect()
 	open := func() *conn {
 		t.Helper()
-		in, err := nc.SubscribeSync("tunnel.testhost." + nuid.Next() + ".up")
+		in, err := nc.SubscribeSync("tunnel.testhost." + newStream() + ".up")
 		flowCheck(t, err)
 		c, err := stream(nc, "tunnel.testhost.s.down", in, nil, false)
 		flowCheck(t, err)
@@ -307,7 +306,7 @@ func TestFlowLegacy(t *testing.T) {
 				ln, err := Listen(modern, "testhost")
 				flowCheck(t, err)
 				defer func() { _ = ln.Close() }()
-				id := nuid.Next()
+				id := newStream()
 				prefix := "tunnel.testhost." + id
 				out = prefix + ".up"
 				in, err = legacy.SubscribeSync(prefix + ".down")

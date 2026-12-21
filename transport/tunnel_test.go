@@ -23,7 +23,6 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
 
 // hub is a NATS server on 127.0.0.1 for one test, and a client of it.
@@ -628,7 +627,7 @@ func TestOpenWhileDisconnectedIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gw.PublishMsg(&nats.Msg{Subject: "probe", Reply: "answer", Header: offer(), Data: []byte(nuid.Next() + "/" + NewName("testhost", "zone.test"))}); err != nil {
+	if err := gw.PublishMsg(&nats.Msg{Subject: "probe", Reply: "answer", Header: offer(), Data: []byte(newStream() + "/" + NewName("testhost", "zone.test"))}); err != nil {
 		t.Fatal(err)
 	}
 	m, err := probe.NextMsgWithContext(ctx)

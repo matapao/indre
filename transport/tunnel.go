@@ -19,6 +19,7 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
 
 var (
@@ -393,7 +393,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	if err := ready(ctx, nc); err != nil {
 		return nil, err
 	}
-	s := nuid.Next()
+	s := newStream()
 	prefix := channel + "." + host + "." + s
 	in, err := nc.SubscribeSync(prefix + ".down")
 	if err != nil {
@@ -596,10 +596,13 @@ func (l *Listener) end(err error) {
 
 func (l *Listener) Addr() net.Addr { return addr(l.channel + "." + l.host) }
 
-// streamLen is a stream id's length: a NUID's.
+// streamLen is a stream id's length.
 const streamLen = 22
 
-// validStream is a stream id as Dial makes them: a NUID, 22 of 0-9, A-Z, a-z.
+// newStream is a new stream id: 22 random letters of A-Z and 2-7.
+func newStream() string { return rand.Text()[:streamLen] }
+
+// validStream is a stream id: 22 of 0-9, A-Z, a-z.
 func validStream(s string) bool {
 	return len(s) == streamLen && strings.Trim(s, nameLetters+"ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 }
