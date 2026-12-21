@@ -12,9 +12,9 @@ A gateway opens a stream to a host, and the host accepts it from a `Listener`. F
 | `tunnel.h.s.up` | To the host |
 | `tunnel.h.s.down` | To the gateway |
 
-The control channel has the same three under `control.`. A message carries at most 32 KiB, and an empty one ends its direction. Ends that both offer `Indre-Flow: 1` when the stream opens number their messages with `Indre-Seq`, return credit with `Indre-Ack` and never have more than 16 messages unread each way. Sequence zero resets a stream. An end without the headers still works, unnumbered, and may have 64 MB waiting to be read.
+The control channel has the same three under `control.`. A message carries at most 32 KiB, and an empty one ends its direction. Ends that both offer `Indre-Flow: 1` when the stream opens number their messages with `Indre-Seq`, return credit with `Indre-Ack` and never have more than 16 messages unread each way. Sequence zero resets a stream. An end without the headers still works, unnumbered, and may have 64 MiB waiting to be read.
 
-**Promises.** The bytes come out as they went in, or the stream ends with an error. A lost message, a reconnect or a reader that falls too far behind ends it, because NATS can't send again what was missed. Deadlines, cancellation and `Close` wake whoever waits. An opening that is abandoned is ended at the host too, unless the host was stalled and takes it later: that one lasts until the host's own idle limit. An opening says how it failed: `ErrNoHost` at once when the host isn't at the hub, `ErrRefused` when the host says no, or the deadline. An opening made before the hub is reached waits for it until then. A `Listener` waits while its hub is unreachable, and `Accept` ends with the reason when the hub refuses the subscription or the connection is closed for good. At most 128 streams wait for `Accept`, each with 512 KiB, or 4 MB from an end without the headers, and one more is refused. Those that ended while they waited free their slot for it.
+**Promises.** The bytes come out as they went in, or the stream ends with an error. A lost message, a reconnect or a reader that falls too far behind ends it, because NATS can't send again what was missed. Deadlines, cancellation and `Close` wake whoever waits. An opening that is abandoned is ended at the host too, unless the host was stalled and takes it later: that one lasts until the host's own idle limit. An opening says how it failed: `ErrNoHost` at once when the host isn't at the hub, `ErrRefused` when the host says no, or the deadline. An opening made before the hub is reached waits for it until then. A `Listener` waits while its hub is unreachable, and `Accept` ends with the reason when the hub refuses the subscription or the connection is closed for good. At most 128 streams wait for `Accept`, each with 512 KiB, or 4 MiB from an end without the headers, and one more is refused. Those that ended while they waited free their slot for it. A host that has stalled has 1,024 openings kept for it. One more is lost, and its gateway waits until its own deadline.
 
 A host's end has no lifetime of its own, and a gateway that vanishes can't say so. Whoever serves the connection sets its idle limits.
 
@@ -24,9 +24,9 @@ A host's end has no lifetime of its own, and a gateway that vanishes can't say s
 | --- | --- | --- |
 | A fixed route | At the host | Ciphertext |
 | Sealed, `<random>.<host>.<zone>` | At the host, under its own root | Ciphertext |
+| Local | At the gateway | Everything. A handler the caller gives answers, and may take the connection over. No host is asked |
 | Edge, `<random><host>.<zone>` or a fixed one | At the gateway | Everything |
 | Pinned, `<hash of the host's key><host>.<zone>`, on the control channel | At the gateway, then a second TLS 1.3 to the host | Everything, and only the host whose key made the name can answer |
-| Local | At the gateway | Everything. A handler the caller gives answers, and may take the connection over. No host is asked |
 
 A name is random and says nothing of what it reaches. The gateway finds the host from the name alone and keeps no table of them. The first matching row wins, so no other setting can make the gateway end a sealed name's TLS.
 

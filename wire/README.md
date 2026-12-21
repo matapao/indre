@@ -2,7 +2,7 @@
 
 Carries many independent streams on one ordered socket. A stream that stands still holds up none of the others.
 
-The protocol is `indre.wires.v1`, the WebSocket subprotocol both ends check before use. Each binary message is one frame:
+The protocol is `indre.wires.v1`, the WebSocket subprotocol that `Protocol` names. Each binary message is one frame:
 
     wire (uvarint) | flags (1 byte) | length (uvarint) | payload
 
@@ -26,10 +26,10 @@ Examples, in hex, for wire 300:
 
 **Promises.** Frames on a wire arrive in order, and its end comes after all of them. No queue holds more than one window. Anything else ends the session: an overlong number, cut or trailing bytes, an unknown wire or flag, or more than the credit allows.
 
-**Relies on** an ordered, reliable socket, and on one owner that serializes the calls. A wire ID gives no access: the owner passes in the IDs the host has authorized, and an unknown one opens nothing.
+**Relies on** an ordered, reliable socket whose owner agreed on that subprotocol with the other end, and on one owner that serializes the calls. A wire ID gives no access: the owner passes in the IDs the host has authorized, and an unknown one opens nothing.
 
 **Doesn't** carry credentials, resolve names or open anything. The protocol never changes under this name. A different one gets a new version.
 
-**Proved by** `wire_test.go`: the examples above byte for byte, turns between 300 wires, a stalled wire, the window, invalid frames and a fuzz test of the decoder. An implementation in a page passes the same examples.
+**Proved by** `wire_test.go`: the examples above byte for byte, turns between 300 wires, a stalled wire, the window, invalid frames and a fuzz test of the decoder. ytre tests its page's implementation with the same examples.
 
-Next: [mount](../mount/README.md) authorizes the names behind the IDs.
+Next: [event](../event/README.md) is one message between pages, read strictly.

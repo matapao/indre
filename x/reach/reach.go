@@ -1,6 +1,6 @@
 // Package reach opens a program's own HTTP connections, out and in, with the
 // same guards on each: where it may go, the oldest TLS, deadlines and bounds.
-// The caller picks them, and can't forget one.
+// The caller picks each of them.
 package reach
 
 import (

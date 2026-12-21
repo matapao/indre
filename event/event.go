@@ -72,6 +72,9 @@ func Decode(b []byte) (Event, error) {
 		}
 		seen[name] = true
 		if string(raw) == "null" && name != "data" {
+			if name != "data_base64" && !validName(name) { // an extension's name, as set checks one with a value
+				return e, fmt.Errorf("%q isn't an attribute's name", name)
+			}
 			continue
 		}
 		if err := e.set(name, raw, &version); err != nil {

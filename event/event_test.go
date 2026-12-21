@@ -131,6 +131,7 @@ func TestRejects(t *testing.T) {
 		`{` + head + `,"id":"2"}`,
 		`{` + head + `,"to":"1","to":"2"}`,
 		`{` + head + `,"To":"1"}`,
+		`{` + head + `,"To":null}`,
 		`{` + head + `,"in-reply-to":"1"}`,
 		`{` + head + `,"to":1.5}`,
 		`{` + head + `,"to":1e2}`,

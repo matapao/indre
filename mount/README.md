@@ -2,7 +2,7 @@
 
 Gives each installation its own names. A session binds a fixed set of them, publishes on the exact ones and receives what matches, and the same name means something else in the next installation.
 
-A name is words separated by dots, at most 255 characters. `*` matches one word and a final `>` matches the rest, and both match only inside the installation that bound them. A name crosses to another installation only when three things agree: the source exports that exact binding, the receiver binds it with `From` and `Resource`, and the host has put that pair in the approvals.
+A name is words of ASCII letters, digits, `-` and `_`, separated by dots, at most 255 characters. `*` matches one word and a final `>` matches the rest, and both match only inside the installation that bound them. A name crosses to another installation only when three things agree: the source exports that exact binding, the receiver binds it with `From` and `Resource`, and the host has put that pair in the approvals.
 
 **Promises**
 
@@ -10,13 +10,14 @@ A name is words separated by dots, at most 255 characters. `*` matches one word 
 - An import is read-only and can't be exported again. No subject list or routing goes with it.
 - `ReplaceApprovals` takes the whole approved set at once, and an invalid set changes nothing. Taking one away ends the sessions that used it and discards what they had waiting.
 - `OpenWith` binds every name asked for or none.
-- A slow reader holds up nobody else. An optional frame may be skipped. A reliable one that doesn't fit ends that reader's session with `port.ErrFull`.
-- Everything has a bound: 128 wires and 16 sessions for an installation, 1,024 and 128 for the whole host, and the traffic limits of [group](../group/README.md). Each installation pays for what it sends and for its own copies, so a receiver over its budget loses only its own.
+- A slow reader holds up nobody else. Its session's queue holds a frame for each name it binds, and at least 8. An optional frame may be skipped. A reliable one that doesn't fit ends that reader's session with `port.ErrFull`.
+- Everything has a bound: 128 wires and 16 sessions for an installation, 1,024 and 128 for the whole host, and the traffic limits of [group](../group/README.md). Each installation pays for what it sends and for its own copies. A sender, or the host, over its budget has the publication refused with `ErrLimit`. A receiver over its budget skips an optional frame, and a reliable one ends its session with `ErrLimit`, so it loses only its own.
+- `Forget` ends an installation's sessions and takes back every approval to or from it.
 
 **Relies on** the host for who each installation is, and for the approvals. It takes both as given.
 
 **Doesn't** know what a name stands for or why something was approved, keep anything that was published, or let a name leave the process.
 
-**Proved by** `mount_test.go` (isolation, bound names, limits, replacement, a slow reader), `imports_test.go` (approval, export, revoking, budgets) and `rate_test.go`.
+**Proved by** `mount_test.go` (isolation, bound names, limits, replacement, a slow reader), `imports_test.go` (approval, export, revoking, budgets, forgetting) and `rate_test.go`.
 
-Next: [wire](../wire/README.md) carries a session's frames to the other end.
+Next: [transport](../transport/README.md) carries streams between machines.
