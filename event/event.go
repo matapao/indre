@@ -98,7 +98,8 @@ func Decode(b []byte) (Event, error) {
 	return e, nil
 }
 
-// set sets the member name, raw and not null.
+// set sets the member name, raw and not null. raw is Decode's own: a
+// json.RawMessage decoded is a copy.
 func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 	text := func(to *string) error {
 		if json.Unmarshal(raw, to) != nil || raw[0] != '"' {
@@ -142,7 +143,7 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 		}
 		e.Time = t
 	case "data":
-		e.Data = slices.Clone(raw)
+		e.Data = raw
 	case "data_base64":
 		var s string
 		if err := text(&s); err != nil {
@@ -163,7 +164,7 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 		if e.Extensions == nil {
 			e.Extensions = map[string]json.RawMessage{}
 		}
-		e.Extensions[name] = slices.Clone(raw)
+		e.Extensions[name] = raw
 	}
 	return nil
 }

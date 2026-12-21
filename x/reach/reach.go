@@ -176,7 +176,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		tcp, isTCP := c.(*net.TCPConn)
 		peer, known := c.RemoteAddr().(*net.TCPAddr)
-		if !isTCP || !known || l.from != nil && !l.from(peer.AddrPort().Addr().Unmap().WithZone("")) {
+		if !isTCP || !known || l.from != nil && !l.from(plain(peer.AddrPort().Addr())) {
 			_ = c.Close()
 			continue
 		}
