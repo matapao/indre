@@ -10,6 +10,6 @@ One CloudEvent in its JSON format, CloudEvents 1.0: the attributes the specifica
 
 **Doesn't** read the binary mode with `ce-` headers, batches or other versions, look inside data, or check that data matches its `datacontenttype`.
 
-**Proved by** `event_test.go`: an event read and written byte for byte, every optional attribute, base64, null, what is rejected on either side, extensions, copies, and a fuzz test that what is read is written and read back the same.
+**Proved by** `event_test.go`: an event read and written, its data byte for byte, every optional attribute, base64, null, what is rejected on either side, extensions, copies, and a fuzz test that what is read is written and read back the same.
 
 Next: [group](../group/README.md) stamps an event with the identity of its sender.

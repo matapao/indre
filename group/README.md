@@ -12,4 +12,4 @@ Picks who gets a message in a group, and stamps it with the identity the host au
 
 **Proved by** `group_test.go`: recipients, the replaced sender and the limits at their edges.
 
-Next: [mount](../mount/README.md) applies the same limits to names.
+Next: [mount](../mount/README.md) applies its limits on frames and bytes in a second to names.

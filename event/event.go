@@ -330,11 +330,8 @@ func (e *Event) SetExtension(name string, v any) error {
 // Clone is a copy of e that shares nothing with it.
 func (e Event) Clone() Event {
 	out := e
-	out.Extensions = nil
-	for name, raw := range e.Extensions {
-		if out.Extensions == nil {
-			out.Extensions = make(map[string]json.RawMessage, len(e.Extensions))
-		}
+	out.Extensions = maps.Clone(e.Extensions)
+	for name, raw := range out.Extensions {
 		out.Extensions[name] = slices.Clone(raw)
 	}
 	out.Data, out.DataBase64 = slices.Clone(e.Data), slices.Clone(e.DataBase64)

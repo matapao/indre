@@ -238,14 +238,8 @@ func TestDialBeforeTheHub(t *testing.T) {
 			}()
 		}
 	}()
-	connecting := make(chan struct{})
-	var nc *nats.Conn
-	go func() {
-		defer close(connecting)
-		nc, err = ConnectHub("nats://"+ln.Addr().String(), nats.RetryOnFailedConnect(true), nats.Timeout(50*time.Millisecond),
-			nats.ReconnectWait(10*time.Millisecond), nats.MaxReconnects(-1))
-	}()
-	<-connecting
+	nc, err := ConnectHub("nats://"+ln.Addr().String(), nats.RetryOnFailedConnect(true), nats.Timeout(50*time.Millisecond),
+		nats.ReconnectWait(10*time.Millisecond), nats.MaxReconnects(-1))
 	if err != nil {
 		t.Fatal(err)
 	}

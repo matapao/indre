@@ -9,7 +9,7 @@ Opens a program's own HTTP connections, out and in, so the guards on them are wr
 **Promises**
 
 - A connection never reaches an address outside its `Where`, whatever the name, the redirect or the proxy says. Only `Anywhere`, which promises nothing about addresses, uses the proxy the environment names.
-- An IPv4 address mapped into IPv6, or carried in 64:ff9b::/96, is judged as that IPv4 address. `Public` refuses 6to4 and Teredo addresses, whatever they carry.
+- An IPv4 address mapped into IPv6 is judged as that IPv4 address. `Public` judges one carried in 64:ff9b::/96 the same way, and refuses 6to4 and Teredo addresses, whatever they carry.
 - No listener is without a bound, and no connection without a time to connect and to agree on TLS. How long an answer may take is the client's deadline, or the request's context when it has none. How much of an answer to read is the caller's, and how long a request's body and its answer may take is the handler's.
 
 **Relies on** its caller to choose where, how long and how many, and to close what it opened.

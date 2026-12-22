@@ -14,6 +14,6 @@ Joins two [ports](../../port/README.md) inside a process. Incubating.
 
 **Doesn't** look inside a frame or copy it.
 
-**Proved by** `pipe_test.go`: order, cancellation, each policy and a transport that ended first, in simulated time.
+**Proved by** `pipe_test.go`: order and cancellation in simulated time, each policy and a transport that ended first.
 
 Next: [x/reach](../reach/README.md) opens a program's own HTTP connections.
