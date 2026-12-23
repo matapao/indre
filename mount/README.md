@@ -10,7 +10,7 @@ A name is words of ASCII letters, digits, `-` and `_`, separated by dots, at mos
 - An import is read-only and can't be exported again. No subject list or routing goes with it.
 - `ReplaceApprovals` takes the whole approved set at once, and an invalid set changes nothing. Taking one away ends the sessions that used it and discards what they had waiting.
 - `OpenWith` binds every name asked for or none.
-- A slow reader holds up nobody else. Its session's queue holds 64 KiB for each name it binds, and at least 512 KiB, each frame counted as [wire](../wire/README.md) counts credit, so all a writer may have under way fits. An optional frame may be skipped once half is taken. A reliable one that doesn't fit ends that reader's session with `port.ErrFull`.
+- A slow reader holds up nobody else. Its session's queue holds 64 KiB for each name it binds, and at least 512 KiB, each frame counted as [wire](../wire/README.md) counts credit, so all that one writer may have under way on a name fits. An optional frame may be skipped once half is taken. A reliable one that doesn't fit ends that reader's session with `port.ErrFull`.
 - Everything has a bound: 128 wires and 16 sessions for an installation, 1,024 and 128 for the whole host, 65,536 bytes for a frame, and what [group](../group/README.md) lets an installation and the host send in a second. Each installation pays for what it sends and for its own copies. A sender, or the host, over its budget has the publication refused with `ErrLimit`. A receiver over its budget skips an optional frame, and a reliable one ends its session with `ErrLimit`, so it loses only its own.
 - `Forget` ends an installation's sessions and takes back every approval to or from it.
 

@@ -15,10 +15,12 @@ import (
 	"github.com/matapao/indre/wire"
 )
 
+// OwnSessions is how many sessions one installation may have open.
+const OwnSessions = 16
+
 const (
 	ownWires      = 128 // one installation's
 	totalWires    = 1024
-	ownSessions   = 16 // one installation's
 	totalSessions = 128
 	minQueue      = 8 // the windows a session's queue has room for, at least
 )
@@ -185,7 +187,7 @@ func (t *Table) OpenWith(installation string, names []Binding) (*Session, error)
 	}
 	a := t.spaces[installation]
 	if t.wires+len(names) > totalWires || t.sessions >= totalSessions ||
-		a != nil && (a.wires+len(names) > ownWires || len(a.sessions) >= ownSessions) {
+		a != nil && (a.wires+len(names) > ownWires || len(a.sessions) >= OwnSessions) {
 		return nil, ErrLimit
 	}
 	if a == nil {
@@ -223,8 +225,8 @@ func (s *Session) Err() error {
 }
 
 // offerLocked queues msg without waiting for the reader. What waits is
-// counted as a wire counts its credit, so what a writer may have under way
-// fits. An optional frame is skipped once more than half is taken, so a
+// counted as a wire counts its credit, so what one writer may have under way
+// on a name fits. An optional frame is skipped once more than half is taken, so a
 // reliable one still finds room.
 func (s *Session) offerLocked(msg Message) error {
 	for len(s.costs) > len(s.in) { // the oldest, taken since

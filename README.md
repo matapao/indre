@@ -6,7 +6,7 @@ indre is the mechanism that ytre, the shell for web apps in the browser, is buil
 
 | Part | What it does |
 | --- | --- |
-| [port](port/README.md) | The frame that moves inside a process, and the bounded queue it waits in |
+| [port](port/README.md) | The frame that moves inside a process, and the error of an output that is full |
 | [wire](wire/README.md) | Many flow-controlled streams on one socket |
 | [event](event/README.md) | One CloudEvent in JSON, read strictly, its data passed through as bytes |
 | [group](group/README.md) | Who gets a message, and the sender's authenticated identity |

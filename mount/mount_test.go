@@ -232,7 +232,7 @@ func TestAdmissionLimits(t *testing.T) {
 		name               string
 		count, perApp, all int
 	}{
-		{"sessions", 1, ownSessions, totalSessions},
+		{"sessions", 1, OwnSessions, totalSessions},
 		{"wires", ownWires, 1, totalWires / ownWires},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

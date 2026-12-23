@@ -1,5 +1,5 @@
-// Package port has the frame that moves inside a process and the bounded queue
-// it waits in.
+// Package port has the frame that moves inside a process, and the error of an
+// output that is full.
 package port
 
 import "errors"

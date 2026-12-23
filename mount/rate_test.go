@@ -49,7 +49,7 @@ func TestFanoutRate(t *testing.T) {
 				for app := range 4 {
 					installation := strconv.Itoa(app)
 					var sessions []*Session
-					for n := range ownSessions {
+					for n := range OwnSessions {
 						names := []string{">", "topic.*", "topic.>", "*.x", "topic.x", ">", "*.x", "topic.*"}
 						if n == 0 {
 							names[0] = "topic.x"
