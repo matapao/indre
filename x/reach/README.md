@@ -16,6 +16,6 @@ Opens a program's own HTTP connections, out and in, so the guards on them are wr
 
 **Doesn't** know what a request is for, decide whether it may be sent, or keep a record of it.
 
-**Proved by** `reach_test.go` and `within_test.go`: each range of addresses, the computer's own networks, a name that leads to this computer, an old TLS version, the proxy and a full listener.
+**Proved by** `reach_test.go` and `within_test.go`: each range of addresses, the computer's own networks, a name that leads to this computer, an old TLS version, the proxy, the bounds and a full listener. No test waits for a connection that nobody answers, or has an address of the internet's on a network of this computer, which only `Dial` asks about.
 
 Next: back to the [parts](../../README.md).
