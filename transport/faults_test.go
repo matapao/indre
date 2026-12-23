@@ -651,6 +651,7 @@ func TestHubRefusesForAWhile(t *testing.T) {
 	}
 }
 
+// A host hears that its hub refuses it, as it asks or later, or is gone for good.
 func TestListenerEndsWithItsHub(t *testing.T) {
 	accepted := func(ln net.Listener) error {
 		t.Helper()
@@ -664,9 +665,14 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 			return nil
 		}
 	}
-	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Users: []*server.User{
-		{Username: "host", Password: "host", Permissions: &server.Permissions{Subscribe: &server.SubjectPermission{Allow: []string{"tunnel.h1.*", "tunnel.h1.*.up"}}}},
-	}})
+	hub := func(port int, host string) *server.Options {
+		return &server.Options{Host: "127.0.0.1", Port: port, NoLog: true, NoSigs: true, Users: []*server.User{
+			{Username: "host", Password: "host", Permissions: &server.Permissions{
+				Subscribe: &server.SubjectPermission{Allow: []string{"tunnel." + host + ".*", "tunnel." + host + ".*.up"}}}},
+		}}
+	}
+	opts := hub(-1, "h1")
+	s, err := server.NewServer(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,27 +681,35 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 	if !s.ReadyForConnections(5 * time.Second) {
 		t.Fatal("nats server not ready")
 	}
-	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"))
+	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"), nats.ReconnectWait(10*time.Millisecond), nats.ReconnectJitter(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(nc.Close)
-	refused, err := Listen(nc, "h2", plenty)
-	if err != nil {
-		t.Fatal(err)
+	listen := func(host string) *Listener {
+		t.Helper()
+		l, err := Listen(nc, host, plenty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
 	}
-	if err := accepted(refused); !errors.Is(err, nats.ErrPermissionViolation) {
+	if _, err := Listen(nc, "h2", plenty); !errors.Is(err, nats.ErrPermissionViolation) {
 		t.Errorf("the hub refused the subscription: %v", err)
 	}
-	allowed, err := Listen(nc, "h1", plenty)
-	if err != nil {
+	before := listen("h1")
+	if err := s.ReloadOptions(hub(opts.Port, "h2")); err != nil { // which ends the connections it changes
 		t.Fatal(err)
 	}
+	if err := accepted(before); !errors.Is(err, nats.ErrPermissionViolation) {
+		t.Errorf("the hub refused it later: %v", err)
+	}
+	after := listen("h2")
 	nc.Close()
-	if err := accepted(allowed); !errors.Is(err, nats.ErrConnectionClosed) {
+	if err := accepted(after); !errors.Is(err, nats.ErrConnectionClosed) {
 		t.Errorf("the client closed for good: %v", err)
 	}
-	if err := accepted(allowed); err == nil {
+	if err := accepted(after); err == nil {
 		t.Error("an ended listener accepted again")
 	}
 }

@@ -446,9 +446,9 @@ type Listener struct {
 }
 
 // Listen takes the streams gateways open to host, most of them at once. One
-// more is refused, until one of them is closed. Accept ends with the reason
-// when the hub refuses the subscription or nc is closed for good. While nc
-// reconnects it waits.
+// more is refused, until one of them is closed. A hub that refuses the
+// subscription ends Listen with the reason, or Accept when it does so later,
+// and Accept ends when nc is closed for good. While nc reconnects it waits.
 func Listen(nc *nats.Conn, host string, most int) (*Listener, error) {
 	return listenOn(nc, dataChannel, host, most)
 }
@@ -474,8 +474,13 @@ func listenOn(nc *nats.Conn, channel, host string, most int) (*Listener, error) 
 	l.open = sub
 	// Once the server has it an open comes; while the hub is unreachable, the client
 	// subscribes again as it reconnects.
-	if nc.IsConnected() {
-		_ = nc.Flush()
+	if nc.IsConnected() && nc.Flush() == nil { // so a hub that refuses it has said so
+		if m, err := sub.NextMsg(time.Nanosecond); err == nil {
+			l.opened(m)
+		} else if errors.Is(err, nats.ErrPermissionViolation) {
+			_ = sub.Unsubscribe()
+			return nil, err
+		}
 	}
 	go l.take()
 	return l, nil
@@ -490,10 +495,11 @@ func (l *Listener) take() {
 		}
 	}()
 	for {
-		m, err := l.open.NextMsgWithContext(context.Background())
+		m, err := l.open.NextMsg(time.Hour) // NextMsgWithContext hears no refusal that comes while it waits
 		switch {
 		case err == nil:
 			l.opened(m)
+		case errors.Is(err, nats.ErrTimeout):
 		case errors.Is(err, nats.ErrSlowConsumer), errors.Is(err, nats.ErrNoResponders):
 			// That one lost openings, or was none: a message that looks like the hub's own answer, which anyone
 			// who may open can send. The next is as good as any.
