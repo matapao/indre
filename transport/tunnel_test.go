@@ -692,4 +692,27 @@ func TestAbandonedOpenEndsAtTheHost(t *testing.T) {
 	if err != nil || len(m.Data) != 0 || m.Header.Get(seqHeader) != "0" {
 		t.Fatalf("the host received %v, %v", m, err)
 	}
+
+	// One that was stalled, and takes it only now, hears it at its own first message.
+	_, _ = up.Unsubscribe(), opens.Unsubscribe() // the hub tells only one of a client's subscriptions
+	ln, err := Listen(host, "testhost", plenty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if err := gw.PublishMsg(&nats.Msg{Subject: open.Subject, Reply: open.Reply, Header: open.Header, Data: open.Data}); err != nil {
+		t.Fatal(err)
+	}
+	late, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := late.Write([]byte("an answer")); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	_ = late.SetReadDeadline(deadline)
+	if _, err := late.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a stream that nobody waits for: %v", err)
+	}
 }
