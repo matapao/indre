@@ -42,7 +42,7 @@ func TestSealedNames(t *testing.T) {
 func TestGatewayConnectorZone(t *testing.T) {
 	connect := hub(t)
 	host, gwc := connect(), connect()
-	ln, err := Listen(host, "h3h3h3h3")
+	ln, err := Listen(host, "h3h3h3h3", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}

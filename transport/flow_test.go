@@ -24,7 +24,7 @@ func flowPair(t *testing.T) (*conn, *conn) {
 	t.Helper()
 	connect := hub(t)
 	host, gateway := connect(), connect()
-	ln, err := Listen(host, "testhost")
+	ln, err := Listen(host, "testhost", plenty)
 	flowCheck(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -248,16 +248,17 @@ func TestUnreadWithoutFlow(t *testing.T) {
 	}
 
 	c = open()
-	c.allow(2 * held(make([]byte, chunk)))
-	for range 3 {
-		flowCheck(t, peer.Publish(c.in.Subject, make([]byte, chunk)))
+	full := make([]byte, chunk)
+	fit := unread / held(full)
+	for range fit + 1 {
+		flowCheck(t, peer.Publish(c.in.Subject, full))
 	}
 	c.mu.Lock()
 	for until := time.Now().Add(5 * time.Second); c.err == nil && !expired(until); {
 		c.wait(until)
 	}
 	c.mu.Unlock()
-	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || len(got) != 2*chunk {
+	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || len(got) != fit*chunk {
 		t.Fatalf("more than may wait: %d, %v", len(got), err)
 	}
 }
@@ -303,7 +304,7 @@ func TestFlowLegacy(t *testing.T) {
 			var out string
 			var err error
 			if old == "gateway" {
-				ln, err := Listen(modern, "testhost")
+				ln, err := Listen(modern, "testhost", plenty)
 				flowCheck(t, err)
 				defer func() { _ = ln.Close() }()
 				id := newStream()

@@ -59,11 +59,11 @@ func testControlChannel(t *testing.T, mutual bool) {
 	if _, err := tap.Subscribe(">", func(m *nats.Msg) { mu.Lock(); seen.Write(m.Data); mu.Unlock() }); err != nil {
 		t.Fatal(err)
 	}
-	cl, err := ListenControl(host, h)
+	cl, err := ListenControl(host, h, plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := Listen(host, h)
+	data, err := Listen(host, h, plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestPinnedName(t *testing.T) {
 	}
 	la, _ := x509.ParseCertificate(ca.Certificate[0])
 	lb, _ := x509.ParseCertificate(cb.Certificate[0])
-	if !PinMatches(a, la) || PinMatches(a, lb) || PinMatches(b, la) || !PinMatches(strings.ToUpper(a[:randLen])+a[randLen:], la) {
+	if !pinMatches(a, la) || pinMatches(a, lb) || pinMatches(b, la) || !pinMatches(strings.ToUpper(a[:randLen])+a[randLen:], la) {
 		t.Fatal("pins")
 	}
 }

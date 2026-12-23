@@ -140,7 +140,7 @@ func TestGatewayHandsAConnectionOver(t *testing.T) {
 // too many. One that stops ends those nobody took.
 func TestStreamsWaitForAccept(t *testing.T) {
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestStreamsWaitForAccept(t *testing.T) {
 // listener.
 func TestListenerOutlivesAStrangeOpening(t *testing.T) {
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestGatewayRefusesRoutesToNowhere(t *testing.T) {
 func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 	const name, passed = "edge.example", "fixed.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 func TestGatewayCallerEndsFirst(t *testing.T) {
 	const name = "edge.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestDialErrors(t *testing.T) {
 func TestGatewayWaitsForItsStreams(t *testing.T) {
 	const name = "fixed.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,6 +497,158 @@ func TestGatewayWaitsForItsStreams(t *testing.T) {
 		t.Fatalf("one connection too many was kept: %v", err)
 	}
 	stop()
+}
+
+// A peer that is gone for good can't say so. The hub does, at the next message
+// sent to it, and what the peer sent before that is still read.
+func TestStreamEndsWithoutItsPeer(t *testing.T) {
+	for _, flow := range []bool{true, false} {
+		a, b := flowPair(t)
+		for _, c := range []*conn{a, b} {
+			c.mu.Lock()
+			if !flow {
+				c.flow = nil
+			}
+			c.mu.Unlock()
+		}
+		_, err := b.Write([]byte("before"))
+		flowCheck(t, err)
+		flowCheck(t, b.nc.Flush())
+		b.nc.Close()
+		for { // the hub drops all of the host's subscriptions at once
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			c, err := Dial(ctx, a.nc, "testhost", nil)
+			cancel()
+			if errors.Is(err, ErrNoHost) {
+				break
+			}
+			if err == nil {
+				_ = c.Close()
+			}
+		}
+		_, err = a.Write([]byte("a question"))
+		flowCheck(t, err)
+		if got, err := io.ReadAll(a); string(got) != "before" || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("flow control %v: read %q, %v", flow, got, err)
+		}
+		if _, err := a.Write([]byte("another")); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("flow control %v: wrote to nobody: %v", flow, err)
+		}
+	}
+}
+
+// A host holds as many streams as its caller said, whether they are accepted
+// or not. One more is refused, until one of them closes.
+func TestListenerHoldsSoMany(t *testing.T) {
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gw := connect()
+	dial := func() (net.Conn, error) { return Dial(ctx, gw, "h1h1h1h1", nil) }
+	first, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // one that waits for Accept, and that ends there, makes room for the next
+		waits, err := dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = waits.Close()
+		if err := gw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		waiting := <-ln.conns
+		waiting.mu.Lock()
+		for waiting.err == nil {
+			waiting.changed.Wait()
+		}
+		waiting.mu.Unlock()
+		ln.conns <- waiting
+	}
+	if _, err := dial(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("one too many: %v", err)
+	}
+	_ = first.Close() // which frees nothing until the host closes its own end, and it does once
+	if _, err := taken.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the host still held it: %v", err)
+	}
+	_, _ = taken.Close(), taken.Close()
+	if _, err := dial(); err != nil {
+		t.Fatalf("after one closed: %v", err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("closed twice, it freed two: %v", err)
+	}
+	if _, err := Listen(connect(), "h2h2h2h2", 0); err == nil {
+		t.Error("a listener that holds nothing")
+	}
+}
+
+// A hub that refuses a sign-in, for as long as it does, is tried again.
+func TestHubRefusesForAWhile(t *testing.T) {
+	account := func(password string) *server.Options {
+		return &server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Username: "host", Password: password}
+	}
+	opts := account("host")
+	s, err := server.NewServer(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	t.Cleanup(s.Shutdown)
+	if !s.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats server not ready")
+	}
+	refused := make(chan struct{}, 100)
+	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"), nats.ReconnectWait(10*time.Millisecond), nats.ReconnectJitter(0, 0),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			if errors.Is(err, nats.ErrAuthorization) {
+				refused <- struct{}{}
+			}
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	port := opts.Port
+	reload := func(password string) {
+		t.Helper()
+		o := account(password)
+		o.Port = port
+		if err := s.ReloadOptions(o); err != nil { // which ends the connections it no longer allows
+			t.Fatal(err)
+		}
+	}
+	reload("another")
+	for range 3 {
+		select {
+		case <-refused:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("gave up: %v", nc.Status())
+		}
+	}
+	reload("host")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := ready(ctx, nc); err != nil {
+		t.Fatalf("not back once the hub allowed it: %v", err)
+	}
 }
 
 func TestListenerEndsWithItsHub(t *testing.T) {
@@ -528,14 +680,14 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(nc.Close)
-	refused, err := Listen(nc, "h2")
+	refused, err := Listen(nc, "h2", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := accepted(refused); !errors.Is(err, nats.ErrPermissionViolation) {
 		t.Errorf("the hub refused the subscription: %v", err)
 	}
-	allowed, err := Listen(nc, "h1")
+	allowed, err := Listen(nc, "h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
