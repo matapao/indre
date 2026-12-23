@@ -40,6 +40,6 @@ Fixed and local names are set as the gateway starts. Any other name says nothing
 
 The second TLS on the control channel takes version 1.3 alone.
 
-**Proved by** `tunnel_test.go` (TLS and HTTP through a stream, refusals, deadlines, reconnects, a lost message, an abandoned opening), `flow_test.go` (credit, a slow reader, an end without the headers), `routes_test.go`, `names_test.go` and `sealed_test.go` (which name goes where, and which row wins), `control_test.go` (a host with another key is refused) and `faults_test.go` (what each end is told when the other or the hub is gone, a hub that refuses, the bounds, the hub's TLS floor, a renewed certificate).
+**Proved by** `tunnel_test.go` (TLS and HTTP through a stream, refusals, deadlines, reconnects, a lost message, an abandoned opening), `flow_test.go` (credit, a slow reader, what a peer may not send, an end without the headers), `routes_test.go`, `names_test.go` and `sealed_test.go` (which name goes where, and which row wins), `control_test.go` (a host with another key or an older TLS is refused) and `faults_test.go` (what each end is told when the other or the hub is gone, a hub that refuses, the times and bounds, the hub's TLS floor, a renewed certificate). No test stalls a host until it has more openings than are kept for it.
 
 Next: [x/pipe](../x/pipe/README.md) joins two ports inside a process.

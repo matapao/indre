@@ -24,8 +24,9 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// gatewayFor serves conf on 127.0.0.1 until stop, which waits for it to return.
-func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string, stop func()) {
+// gatewayFor serves conf on 127.0.0.1 until the test ends, which waits for it
+// to return.
+func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string) {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -34,16 +35,15 @@ func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string, 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = Gateway(ctx, ln, nc, conf); close(done) }()
-	stop = func() {
+	t.Cleanup(func() {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
 			t.Error("the gateway didn't return")
 		}
-	}
-	t.Cleanup(stop)
-	return ln.Addr().String(), stop
+	})
+	return ln.Addr().String()
 }
 
 // getVia asks for name at address, over TLS that trusts pool.
@@ -75,7 +75,7 @@ func TestGatewaySaysWhatHappened(t *testing.T) {
 		t.Fatal(err)
 	}
 	cert, pool := selfSigned(t, "*."+zone)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Control: true, ConnZone: zone,
+	address := gatewayFor(t, connect(), GatewayConf{Control: true, ConnZone: zone,
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	for host, want := range map[string]int{"h1h1h1h1": http.StatusServiceUnavailable, "h2h2h2h2": http.StatusBadGateway} {
 		if got, err := getVia(t, address, NewName(host, zone), pool); err != nil || got != want {
@@ -92,7 +92,7 @@ func TestGatewaySaysWhatHappened(t *testing.T) {
 func TestGatewayAnswersItsOwnNames(t *testing.T) {
 	const own = "own.example"
 	cert, pool := selfSigned(t, own)
-	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+	address := gatewayFor(t, hub(t)(), GatewayConf{
 		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })},
 		Cert:  func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
 	})
@@ -105,7 +105,7 @@ func TestGatewayAnswersItsOwnNames(t *testing.T) {
 func TestGatewayHandsAConnectionOver(t *testing.T) {
 	const own = "own.example"
 	cert, pool := selfSigned(t, own)
-	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+	address := gatewayFor(t, hub(t)(), GatewayConf{
 		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			c, rw, err := http.NewResponseController(w).Hijack()
 			if err != nil {
@@ -292,7 +292,7 @@ func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	cert, pool := selfSigned(t, name)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
+	address := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	for _, reset := range []bool{false, true} {
 		c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
@@ -354,7 +354,7 @@ func TestGatewayCallerEndsFirst(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	cert, pool := selfSigned(t, name)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
+	address := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	raw, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 	if err != nil {
@@ -465,8 +465,76 @@ func TestDialErrors(t *testing.T) {
 	}
 }
 
+// lateConn closes once the test lets it.
+type lateConn struct {
+	net.Conn
+	let chan struct{}
+}
+
+func (c lateConn) Close() error {
+	<-c.let
+	return c.Conn.Close()
+}
+
 // A gateway that stops has ended every stream it carried before it returns.
 func TestGatewayWaitsForItsStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		_, c := net.Pipe()
+		last := lateConn{c, make(chan struct{})}
+		ln := &oneConn{conn: make(chan net.Conn, 1), done: ctx.Done()}
+		ln.conn <- last
+		returned := make(chan error, 1)
+		go func() { returned <- Gateway(ctx, ln, nil, GatewayConf{}) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if len(returned) != 0 {
+			t.Error("it returned before the last had closed")
+		}
+		close(last.let)
+		if err := <-returned; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A caller has a while to say a name, and as long again until its stream is
+// open. A stream has half a day.
+func TestGatewayTimes(t *testing.T) {
+	const own = "own.example"
+	synctest.Test(t, func(t *testing.T) {
+		cert, pool := selfSigned(t, own)
+		conf := GatewayConf{Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _, _ = http.NewResponseController(w).Hijack() // and never closes it
+		})}}
+		// A pipe holds nothing, and the caller reads no ticket.
+		tc := &tls.Config{Certificates: []tls.Certificate{cert}, SessionTicketsDisabled: true, MinVersion: tls.VersionTLS12}
+		asks := &tls.Config{RootCAs: pool, ServerName: own, MinVersion: tls.VersionTLS12}
+		for name, tt := range map[string]struct {
+			does func(caller net.Conn)
+			want time.Duration
+		}{
+			"says no name":     {func(net.Conn) {}, 10 * time.Second},
+			"says it, no more": {func(c net.Conn) { _ = tls.Client(peekWriter{c}, asks).HandshakeContext(t.Context()) }, 10 * time.Second},
+			"has a long stream": {func(c net.Conn) {
+				_, _ = io.WriteString(tls.Client(c, asks), "GET / HTTP/1.1\r\nHost: "+own+"\r\n\r\n")
+			}, 12 * time.Hour},
+		} {
+			caller, c := net.Pipe()
+			start := time.Now()
+			go forward(t.Context(), c, nil, conf.nameTable(), tc, conf)
+			tt.does(caller)
+			_, _ = io.Copy(io.Discard, caller) // until the gateway closes it
+			if took := time.Since(start); took != tt.want {
+				t.Errorf("one that %s: %v", name, took)
+			}
+		}
+	})
+}
+
+// A gateway holds so many connections, and closes one more at once (I20).
+func TestGatewayHoldsSoMany(t *testing.T) {
 	const name = "fixed.example"
 	connect := hub(t)
 	ln, err := Listen(connect(), "h1h1h1h1", plenty)
@@ -474,7 +542,7 @@ func TestGatewayWaitsForItsStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	address, stop := gatewayFor(t, connect(), GatewayConf{Routes: map[string]string{name: "h1h1h1h1"}, Most: 1})
+	address := gatewayFor(t, connect(), GatewayConf{Routes: map[string]string{name: "h1h1h1h1"}, Most: 1})
 	dial := func() net.Conn {
 		c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 		if err != nil {
@@ -490,13 +558,11 @@ func TestGatewayWaitsForItsStreams(t *testing.T) {
 	if _, err := ln.Accept(); err != nil {
 		t.Fatal(err)
 	}
-	// One is all this gateway holds: the next is closed at once (I20).
 	second := dial()
 	_ = second.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := second.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("one connection too many was kept: %v", err)
 	}
-	stop()
 }
 
 // A peer that is gone for good can't say so. The hub does, at the next message
@@ -547,6 +613,9 @@ func TestListenerHoldsSoMany(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	if n, _, err := ln.open.PendingLimits(); err != nil || n != 1024 {
+		t.Errorf("%d openings are kept for a host that stalls: %v", n, err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	gw := connect()

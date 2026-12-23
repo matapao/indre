@@ -54,7 +54,8 @@ func testControlChannel(t *testing.T, mutual bool) {
 	_, other := pinnedCert(t, h)
 
 	var mu sync.Mutex
-	answer := own // what the host's TLS answers with
+	answer := own         // what the host's TLS answers with
+	var older *tls.Config // the host's TLS, in place of its own when set
 	var seen bytes.Buffer
 	if _, err := tap.Subscribe(">", func(m *nats.Msg) { mu.Lock(); seen.Write(m.Data); mu.Unlock() }); err != nil {
 		t.Fatal(err)
@@ -86,6 +87,11 @@ func testControlChannel(t *testing.T, mutual bool) {
 			mu.Lock()
 			defer mu.Unlock()
 			return answer, nil
+		},
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return older, nil
 		}}
 	gateway := GatewayConf{Control: true, ConnZone: "c.zone.test"}
 	if mutual {
@@ -180,6 +186,12 @@ func testControlChannel(t *testing.T, mutual bool) {
 	mu.Unlock()
 	if status, body, err := post(control, false); err != nil || status != http.StatusBadGateway {
 		t.Fatalf("a host whose key isn't the name's: %d %q %v", status, body, err)
+	}
+	mu.Lock()
+	older = &tls.Config{MaxVersion: tls.VersionTLS12, NextProtos: edgeProtos, Certificates: []tls.Certificate{*own}} //nolint:gosec // the host that must be refused
+	mu.Unlock()
+	if status, body, err := post(control, false); err != nil || status != http.StatusBadGateway {
+		t.Fatalf("a host with TLS 1.2 alone: %d %q %v", status, body, err)
 	}
 	if !strings.HasPrefix(name, strings.ToLower(name[:randLen])) || !ValidName(name) {
 		t.Fatal("not a name")
