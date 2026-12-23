@@ -7,11 +7,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
 
 func flowCheck(t *testing.T, err error) {
@@ -25,7 +25,7 @@ func flowPair(t *testing.T) (*conn, *conn) {
 	t.Helper()
 	connect := hub(t)
 	host, gateway := connect(), connect()
-	ln, err := Listen(host, "testhost")
+	ln, err := Listen(host, "testhost", plenty)
 	flowCheck(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -164,25 +164,46 @@ func TestFlowCloseWakesWriter(t *testing.T) {
 	}
 }
 
+// waitEnd waits until c is over, with what it received before that unread.
+func waitEnd(t *testing.T, c *conn) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for until := time.Now().Add(5 * time.Second); c.err == nil; c.wait(until) {
+		if expired(until) {
+			t.Fatal("it goes on")
+		}
+	}
+}
+
+// What a peer may not send ends the stream, and what came before is read.
 func TestFlowLoss(t *testing.T) {
-	for _, tt := range []struct{ name, header, num, data string }{
-		{"gap", "Indre-Seq", "3", "after loss"},
-		{"gap at close", "Indre-Seq", "3", ""},
-		{"duplicate", "Indre-Seq", "1", "first"},
-		{"unearned credit", "Indre-Ack", "1", ""},
-		{"unsequenced", "", "", "hidden gap"},
+	for _, tt := range []struct {
+		name, header, num, data string
+		before                  int
+	}{
+		{"gap", "Indre-Seq", "3", "after loss", 1},
+		{"gap at close", "Indre-Seq", "3", "", 1},
+		{"duplicate", "Indre-Seq", "1", "first", 1},
+		{"unearned credit", "Indre-Ack", "1", "", 1},
+		{"unsequenced", "", "", "hidden gap", 1},
+		{"over 32 KiB", "Indre-Seq", "2", strings.Repeat("x", 32<<10+1), 1},
+		{"over 16 unread", "Indre-Seq", "17", "x", 16},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a, b := flowPair(t)
-			_, err := a.Write([]byte("first"))
-			flowCheck(t, err)
+			for range tt.before {
+				_, err := a.Write([]byte("first"))
+				flowCheck(t, err)
+			}
 			msg := &nats.Msg{Subject: a.out, Data: []byte(tt.data)}
 			if tt.header != "" {
 				msg.Header = nats.Header{tt.header: {tt.num}}
 			}
 			flowCheck(t, a.nc.PublishMsg(msg))
+			waitEnd(t, b)
 			got, err := io.ReadAll(b)
-			if !errors.Is(err, io.ErrUnexpectedEOF) || string(got) != "first" {
+			if !errors.Is(err, io.ErrUnexpectedEOF) || string(got) != strings.Repeat("first", tt.before) {
 				t.Fatalf("after loss: %q, %v", got, err)
 			}
 			if _, err := a.Read(make([]byte, 1)); !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -213,7 +234,7 @@ func TestUnreadWithoutFlow(t *testing.T) {
 	nc, peer := connect(), connect()
 	open := func() *conn {
 		t.Helper()
-		in, err := nc.SubscribeSync("tunnel.testhost." + nuid.Next() + ".up")
+		in, err := nc.SubscribeSync("tunnel.testhost." + newStream() + ".up")
 		flowCheck(t, err)
 		c, err := stream(nc, "tunnel.testhost.s.down", in, nil, false)
 		flowCheck(t, err)
@@ -249,16 +270,13 @@ func TestUnreadWithoutFlow(t *testing.T) {
 	}
 
 	c = open()
-	c.allow(2 * held(make([]byte, chunk)))
-	for range 3 {
-		flowCheck(t, peer.Publish(c.in.Subject, make([]byte, chunk)))
+	full := make([]byte, chunk)
+	fit := unread / held(full)
+	for range fit + 1 {
+		flowCheck(t, peer.Publish(c.in.Subject, full))
 	}
-	c.mu.Lock()
-	for until := time.Now().Add(5 * time.Second); c.err == nil && !expired(until); {
-		c.wait(until)
-	}
-	c.mu.Unlock()
-	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || len(got) != 2*chunk {
+	waitEnd(t, c)
+	if got, err := io.ReadAll(c); !errors.Is(err, io.ErrUnexpectedEOF) || len(got) != fit*chunk {
 		t.Fatalf("more than may wait: %d, %v", len(got), err)
 	}
 }
@@ -304,10 +322,10 @@ func TestFlowLegacy(t *testing.T) {
 			var out string
 			var err error
 			if old == "gateway" {
-				ln, err := Listen(modern, "testhost")
+				ln, err := Listen(modern, "testhost", plenty)
 				flowCheck(t, err)
 				defer func() { _ = ln.Close() }()
-				id := nuid.Next()
+				id := newStream()
 				prefix := "tunnel.testhost." + id
 				out = prefix + ".up"
 				in, err = legacy.SubscribeSync(prefix + ".down")

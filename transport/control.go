@@ -41,8 +41,8 @@ func pinOf(spki []byte) string {
 	return strings.ToLower(base32.StdEncoding.EncodeToString(sum[:]))[:randLen]
 }
 
-// PinMatches says whether cert's key is the one name was made from.
-func PinMatches(name string, cert *x509.Certificate) bool {
+// pinMatches says whether cert's key is the one name was made from.
+func pinMatches(name string, cert *x509.Certificate) bool {
 	return cert != nil && len(name) > randLen &&
 		subtle.ConstantTimeCompare([]byte(strings.ToLower(name[:randLen])), []byte(pinOf(cert.RawSubjectPublicKeyInfo))) == 1
 }
@@ -70,7 +70,7 @@ func dialControl(ctx context.Context, nc *nats.Conn, host, name string, client *
 		// below: no CA has a say, its dates neither (the name is the pin).
 		InsecureSkipVerify: true, //nolint:gosec // verified in VerifyConnection, by the pin
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 || !PinMatches(name, cs.PeerCertificates[0]) {
+			if len(cs.PeerCertificates) == 0 || !pinMatches(name, cs.PeerCertificates[0]) {
 				return errors.New("the host's key isn't the one its name was made from")
 			}
 			if cs.NegotiatedProtocol != edgeProtos[0] {
@@ -90,11 +90,11 @@ func dialControl(ctx context.Context, nc *nats.Conn, host, name string, client *
 	return c, nil
 }
 
-// ListenControl takes the control streams gateways open to host: each comes
-// with its name (NameOf), and its TLS to end here, with the key the name was
-// made from.
-func ListenControl(nc *nats.Conn, host string) (*Listener, error) {
-	return listenOn(nc, controlChannel, host)
+// ListenControl takes the control streams gateways open to host, as Listen
+// does: each comes with its name (NameOf), and its TLS to end here, with the
+// key the name was made from.
+func ListenControl(nc *nats.Conn, host string, most int) (*Listener, error) {
+	return listenOn(nc, controlChannel, host, most)
 }
 
 // ControlSubjects are what a host must be allowed at the hub to take control

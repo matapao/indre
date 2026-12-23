@@ -6,18 +6,18 @@ indre is the mechanism that ytre, the shell for web apps in the browser, is buil
 
 | Part | What it does |
 | --- | --- |
-| [port](port/README.md) | The frame that moves inside a process, and the bounded queue it waits in |
+| [port](port/README.md) | The frame that moves inside a process, and the error of an output that is full |
 | [wire](wire/README.md) | Many flow-controlled streams on one socket |
+| [event](event/README.md) | One CloudEvent in JSON, read strictly, its data passed through as bytes |
 | [group](group/README.md) | Who gets a message, and the sender's authenticated identity |
 | [mount](mount/README.md) | Names for each installation, with limits and approved imports |
 | [transport](transport/README.md) | Streams over NATS, gateway routes and the pinned control channel |
-| [x/reach](x/reach/README.md) | A program's own HTTP connections, out and in, with the same guards on each |
-| [x/local](x/local/README.md) | A NATS server inside the process, for private Wi-Fi and a link to a hub |
 | [x/pipe](x/pipe/README.md) | Two ports joined inside a process, with a rule for when one is full |
+| [x/reach](x/reach/README.md) | A program's own HTTP connections, out and in, with the same guards on each |
 
-The packages under `x/` are incubating: they can change or go with any commit. The others carry ytre, and their Go API can change too while the module has no version. What travels between machines is published and stays compatible: `indre.wires.v1`, the stream subjects and headers, and the gateway's names.
+The packages under `x/` are incubating: they can change or go with any commit. ytre builds on the others and on `x/reach`, and pins the commit it builds with, so the Go API of the others can change with a commit too. What travels between machines is published and stays compatible: `indre.wires.v1`, the stream subjects and headers, and the gateway's names.
 
-Nothing here opens a socket until the host asks for it. TLS 1.2 is the oldest version any connection accepts. indre never imports ytre. Everything builds without cgo, for amd64 and arm64, on Linux, macOS and Windows.
+Nothing here opens a socket until the host asks for it. TLS 1.2 is the oldest version any connection accepts. indre never imports ytre. `docs_test.go` reads every package's code and the module's dependencies for these three, and [faults_test.go](transport/faults_test.go) tries the hub's TLS floor. Everything builds without cgo, for amd64 and arm64, on Linux, macOS and Windows, as [the checks in CI](.github/workflows/checks.yml) do for all six.
 
 ## Checks
 

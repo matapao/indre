@@ -1,6 +1,6 @@
 // Package reach opens a program's own HTTP connections, out and in, with the
 // same guards on each: where it may go, the oldest TLS, deadlines and bounds.
-// The caller picks them, and can't forget one.
+// The caller picks each of them.
 package reach
 
 import (
@@ -141,11 +141,11 @@ func (w Where) Transport() *http.Transport {
 // Client asks with t, with one deadline for the whole answer. A redirect is
 // the answer, not an instruction: what follows one decides that itself.
 func Client(t http.RoundTripper, within time.Duration) *http.Client {
-	return &http.Client{Transport: t, Timeout: within, CheckRedirect: NoRedirect}
+	return &http.Client{Transport: t, Timeout: within, CheckRedirect: noRedirect}
 }
 
-// NoRedirect follows no redirect.
-func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+// noRedirect follows no redirect.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Listen accepts connections on address from those from allows, or from anyone
 // when it is nil, and at most most at once. Another is closed as it comes,
@@ -176,7 +176,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		tcp, isTCP := c.(*net.TCPConn)
 		peer, known := c.RemoteAddr().(*net.TCPAddr)
-		if !isTCP || !known || l.from != nil && !l.from(peer.AddrPort().Addr().Unmap().WithZone("")) {
+		if !isTCP || !known || l.from != nil && !l.from(plain(peer.AddrPort().Addr())) {
 			_ = c.Close()
 			continue
 		}

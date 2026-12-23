@@ -15,12 +15,14 @@ import (
 	"github.com/matapao/indre/wire"
 )
 
+// OwnSessions is how many sessions one installation may have open.
+const OwnSessions = 16
+
 const (
 	ownWires      = 128 // one installation's
 	totalWires    = 1024
-	ownSessions   = 16 // one installation's
 	totalSessions = 128
-	minQueue      = 8
+	minQueue      = 8 // the windows a session's queue has room for, at least
 )
 
 var (
@@ -134,7 +136,9 @@ type Session struct {
 	table        *Table
 	installation string
 	names        []binding
-	in           port.Queue[Message]
+	in           chan Message
+	costs        []int // of the frames in waits, and of those taken since the last one
+	waiting      int   // their sum
 	done         chan struct{}
 	err          error
 }
@@ -183,7 +187,7 @@ func (t *Table) OpenWith(installation string, names []Binding) (*Session, error)
 	}
 	a := t.spaces[installation]
 	if t.wires+len(names) > totalWires || t.sessions >= totalSessions ||
-		a != nil && (a.wires+len(names) > ownWires || len(a.sessions) >= ownSessions) {
+		a != nil && (a.wires+len(names) > ownWires || len(a.sessions) >= OwnSessions) {
 		return nil, ErrLimit
 	}
 	if a == nil {
@@ -193,12 +197,13 @@ func (t *Table) OpenWith(installation string, names []Binding) (*Session, error)
 		a = &namespace{sessions: make(map[*Session]struct{})}
 		t.spaces[installation] = a
 	}
-	// One publication can match every binding. Reserve at least one slot
-	// per wire. Each slot costs at most wire.Window bytes, with at most
-	// totalWires + (minQueue-1)*totalSessions slots across the host.
+	// One publication can match every binding. Reserve at least a window
+	// per wire, with at most totalWires + (minQueue-1)*totalSessions windows
+	// across the host. The channel has a slot for each of the smallest frames
+	// that fit in them.
 	s := &Session{
 		table: t, installation: installation, names: bindings,
-		in: make(port.Queue[Message], max(minQueue, len(names))), done: make(chan struct{}),
+		in: make(chan Message, max(minQueue, len(names))*wire.Window/wire.Least), done: make(chan struct{}),
 	}
 	a.sessions[s] = struct{}{}
 	a.wires += len(names)
@@ -217,6 +222,28 @@ func (s *Session) Err() error {
 	default:
 		return nil
 	}
+}
+
+// offerLocked queues msg without waiting for the reader. What waits is
+// counted as a wire counts its credit, so what one writer may have under way
+// on a name fits. An optional frame is skipped once more than half is taken, so a
+// reliable one still finds room.
+func (s *Session) offerLocked(msg Message) error {
+	for len(s.costs) > len(s.in) { // the oldest, taken since
+		s.waiting -= s.costs[0]
+		s.costs = s.costs[1:]
+	}
+	most, cost := cap(s.in)*wire.Least, wire.Cost(msg.Frame)
+	if msg.Frame.Flags == wire.Droppable && s.waiting > most/2 {
+		return nil
+	}
+	if s.waiting+cost > most {
+		return port.ErrFull
+	}
+	s.in <- msg // only the reader can change the room there is, by adding to it
+	s.costs = append(s.costs, cost)
+	s.waiting += cost
+	return nil
 }
 
 // Only a session registered by this table owns a queue and can publish.
@@ -304,7 +331,7 @@ func (s *Session) Publish(id uint32, frame port.Frame) error {
 		if dst.installation != copiedFor {
 			out.Bytes, copiedFor = bytes.Clone(frame.Bytes), dst.installation
 		}
-		if err := dst.in.Offer(Message{ID: to.id, Frame: out}, frame.Flags == wire.Droppable); err != nil {
+		if err := dst.offerLocked(Message{ID: to.id, Frame: out}); err != nil {
 			dst.closeLocked(err)
 		}
 	}

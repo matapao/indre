@@ -40,8 +40,8 @@ const (
 	opening = 10 * time.Second
 )
 
-// A vanished peer cannot send EOF. Bound the lifetime of either direction
-// even when the surviving peer continues to write.
+// A host that vanished says nothing to an end that waits for it, so no stream
+// outlives this.
 const streamLifetime = 12 * time.Hour
 
 // rest is how long a host has for what it still sends once the caller has said

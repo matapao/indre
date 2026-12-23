@@ -23,8 +23,10 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
+
+// plenty is more streams than a test opens, where their number isn't the test.
+const plenty = 1024
 
 // hub is a NATS server on 127.0.0.1 for one test, and a client of it.
 func hub(t *testing.T) func() *nats.Conn {
@@ -79,7 +81,7 @@ func TestHTTPSThroughTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ln, err := Listen(host, "h1")
+	ln, err := Listen(host, "h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,13 +149,13 @@ func TestHostToken(t *testing.T) {
 		if _, err := DialName(t.Context(), nil, host, "example.test"); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("DialName(%q): %v", host, err)
 		}
-		if _, err := Listen(nil, host); !errors.Is(err, nats.ErrBadSubject) {
+		if _, err := Listen(nil, host, plenty); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("Listen(%q): %v", host, err)
 		}
 		if _, err := DialControl(t.Context(), nil, host, "example.test"); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("DialControl(%q): %v", host, err)
 		}
-		if _, err := ListenControl(nil, host); !errors.Is(err, nats.ErrBadSubject) {
+		if _, err := ListenControl(nil, host, plenty); !errors.Is(err, nats.ErrBadSubject) {
 			t.Errorf("ListenControl(%q): %v", host, err)
 		}
 	}
@@ -162,7 +164,7 @@ func TestHostToken(t *testing.T) {
 	connect := hub(t)
 	nc, gw := connect(), connect()
 	for _, host := range []string{"h1", "Desk_A-1", "romø", "desk*east", "a>b"} {
-		ln, err := Listen(nc, host)
+		ln, err := Listen(nc, host, plenty)
 		if err != nil {
 			t.Fatalf("Listen(%q): %v", host, err)
 		}
@@ -192,7 +194,7 @@ func TestDialRefused(t *testing.T) {
 		t.Fatalf("a host that isn't there is known at once: %v", err)
 	}
 	host := connect()
-	if _, err := Listen(host, "h2"); err != nil {
+	if _, err := Listen(host, "h2", plenty); err != nil {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"../x", strings.Repeat("x", streamLen-1) + ".", strings.Repeat("*", streamLen)} {
@@ -208,7 +210,7 @@ func TestDialRefused(t *testing.T) {
 func TestFirstBytes(t *testing.T) {
 	connect := hub(t)
 	host, gw := connect(), connect()
-	ln, err := Listen(host, "h3")
+	ln, err := Listen(host, "h3", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func TestGateway(t *testing.T) {
 	connect := hub(t)
 	host, gwc := connect(), connect()
 	const fixed = "gw.example.test"
-	ln, err := Listen(host, "h3h3h3h3")
+	ln, err := Listen(host, "h3h3h3h3", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +442,7 @@ func TestReconnectEndsStream(t *testing.T) {
 			if lost == "EOF" {
 				host, gw = peer, nc
 			}
-			ln, err := Listen(host, "testhost")
+			ln, err := Listen(host, "testhost", plenty)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -614,7 +616,7 @@ func TestOpenWhileDisconnectedIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer host.Close()
-	ln, err := listenOn(host, dataChannel, "testhost")
+	ln, err := Listen(host, "testhost", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +630,7 @@ func TestOpenWhileDisconnectedIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gw.PublishMsg(&nats.Msg{Subject: "probe", Reply: "answer", Header: offer(), Data: []byte(nuid.Next() + "/" + NewName("testhost", "zone.test"))}); err != nil {
+	if err := gw.PublishMsg(&nats.Msg{Subject: "probe", Reply: "answer", Header: offer(), Data: []byte(newStream() + "/" + NewName("testhost", "zone.test"))}); err != nil {
 		t.Fatal(err)
 	}
 	m, err := probe.NextMsgWithContext(ctx)
@@ -645,8 +647,8 @@ func TestOpenWhileDisconnectedIsRefused(t *testing.T) {
 	}
 	go ln.opened(m)
 	answer, err := answers.NextMsgWithContext(ctx)
-	if err != nil || string(answer.Data) != "no stream" {
-		t.Fatalf("answered %v, %v", answer, err)
+	if err != nil || string(answer.Data) != "no stream" || len(ln.slots) != 0 {
+		t.Fatalf("answered %v, %v, and holds %d", answer, err, len(ln.slots))
 	}
 }
 
@@ -689,5 +691,28 @@ func TestAbandonedOpenEndsAtTheHost(t *testing.T) {
 	m, err := up.NextMsgWithContext(ctx)
 	if err != nil || len(m.Data) != 0 || m.Header.Get(seqHeader) != "0" {
 		t.Fatalf("the host received %v, %v", m, err)
+	}
+
+	// One that was stalled, and takes it only now, hears it at its own first message.
+	_, _ = up.Unsubscribe(), opens.Unsubscribe() // the hub tells only one of a client's subscriptions
+	ln, err := Listen(host, "testhost", plenty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if err := gw.PublishMsg(&nats.Msg{Subject: open.Subject, Reply: open.Reply, Header: open.Header, Data: open.Data}); err != nil {
+		t.Fatal(err)
+	}
+	late, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := late.Write([]byte("an answer")); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	_ = late.SetReadDeadline(deadline)
+	if _, err := late.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a stream that nobody waits for: %v", err)
 	}
 }

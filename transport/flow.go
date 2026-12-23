@@ -17,7 +17,7 @@ const (
 	credits     = 16 // 512 KiB at most outstanding in each direction
 	// unread is how much an end without flow control may have waiting to be
 	// read. It can't be told to wait, so more ends the stream.
-	unread = 64 << 20
+	unread = 4 << 20
 )
 
 // held is what a waiting message takes, its own bookkeeping too.
@@ -37,8 +37,14 @@ type window struct {
 
 // Each direction has independent sequence numbers starting at 1. An empty
 // sequenced message is FIN. Sequence zero resets a damaged stream.
+//
+// What this end is sent on is the reply subject of all it sends but a reset.
+// Nobody replies: when the peer is gone, the hub says there that nobody
+// received the message, which ends the stream.
 func (c *conn) publish(key string, num uint64, data []byte) error {
-	return c.nc.PublishMsg(numbered(c.out, key, num, data))
+	m := numbered(c.out, key, num, data)
+	m.Reply = c.in.Subject
+	return c.nc.PublishMsg(m)
 }
 
 func numbered(subject, key string, num uint64, data []byte) *nats.Msg {
@@ -53,7 +59,7 @@ func resetStream(nc *nats.Conn, subject string) {
 
 func (c *conn) send(data []byte) error {
 	if c.flow == nil {
-		return c.nc.Publish(c.out, data)
+		return c.nc.PublishRequest(c.out, c.in.Subject, data)
 	}
 	c.flow.sent++
 	return c.publish(seqHeader, c.flow.sent, data)
@@ -82,7 +88,7 @@ func (c *conn) accept(m *nats.Msg) error {
 		return io.EOF
 	}
 	c.waiting += held(m.Data)
-	if c.flow == nil && c.waiting > c.most {
+	if c.flow == nil && c.waiting > unread {
 		c.reset()
 		return io.ErrUnexpectedEOF
 	}

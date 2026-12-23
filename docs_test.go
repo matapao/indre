@@ -2,6 +2,9 @@
 package indre_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"net/url"
 	"os"
@@ -88,5 +91,89 @@ func TestNeverImportsYtre(t *testing.T) {
 				t.Errorf("%s depends on %s", file, above)
 			}
 		}
+	}
+}
+
+// In every package's code, a TLS setting written here names 1.2 or 1.3 as
+// the oldest version, and nothing runs before the host asks: no init, and no
+// package variable made by a call that could open a connection.
+func TestEveryPackage(t *testing.T) {
+	connects := map[string]bool{"net": true, "net/http": true, "crypto/tls": true,
+		"github.com/nats-io/nats.go": true, "github.com/nats-io/nats-server/v2/server": true}
+	err := fs.WalkDir(os.DirFS("."), ".", func(file string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && file != "." && strings.HasPrefix(d.Name(), "."):
+			return fs.SkipDir
+		case d.IsDir() || path.Ext(file) != ".go" || strings.HasSuffix(file, "_test.go"):
+			return nil
+		}
+		set := token.NewFileSet()
+		tree, err := parser.ParseFile(set, file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		from := map[string]string{}
+		for _, i := range tree.Imports {
+			p := strings.Trim(i.Path.Value, `"`)
+			name := strings.TrimSuffix(path.Base(p), ".go") // as nats.go's is nats
+			if i.Name != nil {
+				name = i.Name.Name
+			}
+			from[name] = p
+		}
+		pkgOf := func(e ast.Expr) (string, string) {
+			if sel, ok := e.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok {
+					return from[x.Name], sel.Sel.Name
+				}
+			}
+			return "", ""
+		}
+		for _, decl := range tree.Decls {
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				if decl.Recv == nil && decl.Name.Name == "init" {
+					t.Errorf("%s: an init runs before the host asks", set.Position(decl.Pos()))
+				}
+			case *ast.GenDecl:
+				if decl.Tok != token.VAR {
+					continue
+				}
+				ast.Inspect(decl, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						if p, _ := pkgOf(call.Fun); connects[p] {
+							t.Errorf("%s: a package variable calls into %s", set.Position(call.Pos()), p)
+						}
+					}
+					return true
+				})
+			}
+		}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if p, name := pkgOf(lit.Type); p != "crypto/tls" || name != "Config" {
+				return true
+			}
+			for _, el := range lit.Elts {
+				if kv, ok := el.(*ast.KeyValueExpr); ok {
+					if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "MinVersion" {
+						if p, v := pkgOf(kv.Value); p == "crypto/tls" && (v == "VersionTLS12" || v == "VersionTLS13") {
+							return true
+						}
+					}
+				}
+			}
+			t.Errorf("%s: a TLS setting without 1.2 or 1.3 as its oldest version", set.Position(lit.Pos()))
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

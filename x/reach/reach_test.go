@@ -45,6 +45,7 @@ func TestWhere(t *testing.T) {
 		{"fe80::1", false, false, true},
 		{"2001:db8::1", false, false, true},
 		{"2002:7f00:1::", false, false, true},
+		{"2001::1", false, false, true}, // Teredo
 		{"ff02::1", false, false, true},
 		{"fec0::1", false, false, true},
 		{"::10.0.0.1", false, false, true},
@@ -194,6 +195,19 @@ func TestListenHoldsItsBounds(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() { _, _ = ln.Accept() }()
 	refused(dial(ln))
+}
+
+func TestTransportGivesUp(t *testing.T) {
+	for _, w := range []reach.Where{reach.Public, reach.Loopback, reach.Anywhere} {
+		tr := w.Transport()
+		if tr.TLSHandshakeTimeout != 10*time.Second || tr.IdleConnTimeout <= 0 || tr.MaxIdleConns <= 0 ||
+			tr.MaxResponseHeaderBytes <= 0 || tr.MaxResponseHeaderBytes >= http.DefaultMaxHeaderBytes {
+			t.Errorf("%d: TLS %v, idle %v and %d, headers %d", w, tr.TLSHandshakeTimeout, tr.IdleConnTimeout, tr.MaxIdleConns, tr.MaxResponseHeaderBytes)
+		}
+	}
+	if c := reach.Client(nil, time.Minute); c.Timeout != time.Minute {
+		t.Errorf("an answer has %v", c.Timeout)
+	}
 }
 
 func TestServerGivesUp(t *testing.T) {

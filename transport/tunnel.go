@@ -1,13 +1,16 @@
 // Package transport carries a byte stream over NATS subjects, as a net.Conn on
 // both ends: a gateway opens a stream to a host, and the host takes it as a
-// connection of its listener (Listen). A stream is one of two kinds:
+// connection of its listener (Listen, ListenControl). A stream is one of three
+// kinds:
 //
 //   - a caller's own TLS (Dial), for a fixed name whose certificate the host
 //     holds: only the host ends it, and the gateway and the NATS server carry
 //     ciphertext;
 //   - what a caller sent inside the TLS the gateway ended (DialName), for a
 //     random name under the gateway's zone: the host gets those bytes as they
-//     came, and the name the caller asked for, and nothing else.
+//     came, and the name the caller asked for, and nothing else;
+//   - the same inside a second TLS, from the gateway to the host whose key the
+//     name was made from (DialControl), on subjects of its own.
 //
 // Subjects, for a host named h and a stream s: the gateway asks tunnel.h.open
 // with s and either the stream's first bytes (the caller's TLS hello, so the
@@ -19,6 +22,7 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +35,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nuid"
 )
 
 var (
@@ -52,8 +55,8 @@ func (addr) Network() string  { return "nats" }
 func (a addr) String() string { return string(a) }
 
 // A reader must not have to call Read to let a writer get credit. The
-// subscription pump runs independently and queues at most one window, or what
-// an end without flow control may have waiting.
+// subscription pump runs independently and queues at most one window, or
+// unread from an end without flow control.
 type conn struct {
 	nc         *nats.Conn
 	in         *nats.Subscription
@@ -67,16 +70,17 @@ type conn struct {
 	readDeadline, writeDeadline time.Time
 	buf                         []byte
 	queue                       [][]byte
-	waiting, most               int // what queue takes, and may take without a window
+	waiting                     int // what queue takes
 	flow                        *window
 	err                         error // terminal receive error, including an orderly EOF
 	closed                      bool
+	slots                       <-chan struct{} // its listener's, which it holds one of
 }
 
 // stream starts a stream's end on in, sending to out. It fails, unsubscribed
 // from in, while the client is disconnected or in has no room for a window.
 func stream(nc *nats.Conn, out string, in *nats.Subscription, first []byte, negotiated bool) (*conn, error) {
-	c := &conn{nc: nc, out: out, in: in, buf: first, most: unread,
+	c := &conn{nc: nc, out: out, in: in, buf: first,
 		reconnects: nc.Stats().Reconnects, status: nc.StatusChanged(nats.RECONNECTING, nats.DISCONNECTED, nats.CLOSED)}
 	c.changed = sync.NewCond(&c.mu)
 	if !c.connected() {
@@ -155,13 +159,6 @@ func (c *conn) receive() {
 			return
 		}
 	}
-}
-
-// allow sets how much may wait to be read on a stream without flow control.
-func (c *conn) allow(most int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.most = most
 }
 
 // over says whether the peer has ended the stream, or it was cut.
@@ -305,6 +302,9 @@ func (c *conn) Close() error {
 	}
 	c.closed = true
 	c.finish(net.ErrClosed)
+	if c.slots != nil {
+		<-c.slots
+	}
 	return nil
 }
 
@@ -393,7 +393,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	if err := ready(ctx, nc); err != nil {
 		return nil, err
 	}
-	s := nuid.Next()
+	s := newStream()
 	prefix := channel + "." + host + "." + s
 	in, err := nc.SubscribeSync(prefix + ".down")
 	if err != nil {
@@ -416,7 +416,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	}
 	if err != nil {
 		// The host may hold the stream, its answer late or this end disconnected: end it there too. One that was
-		// stalled, and takes it later, has it until its own idle limit.
+		// stalled, and takes it later, hears at its first message that nobody is there.
 		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
 		return nil, err
@@ -428,11 +428,8 @@ const (
 	// opens is how many openings a stalled host's client keeps for it. One
 	// more is lost, and its gateway receives nothing until its own deadline.
 	opens = 1024
-	// unaccepted is how many streams may wait for Accept, each with a window
-	// of data at most, or early from an end without flow control. One more is
-	// refused.
+	// unaccepted is how many streams may wait for Accept. One more is refused.
 	unaccepted = 128
-	early      = 4 << 20
 )
 
 // Listener is a host's end: each stream a gateway opens is a connection.
@@ -442,23 +439,29 @@ type Listener struct {
 	host    string
 	open    *nats.Subscription
 	conns   chan *conn
+	slots   chan struct{} // one for each stream that isn't closed
 	done    chan struct{}
 	once    sync.Once
 	err     error // why it ended, set before done closes
 }
 
-// Listen takes the streams gateways open to host. Accept ends with the reason
-// when the hub refuses the subscription or nc is closed for good. While nc
-// reconnects it waits.
-func Listen(nc *nats.Conn, host string) (*Listener, error) {
-	return listenOn(nc, dataChannel, host)
+// Listen takes the streams gateways open to host, most of them at once. One
+// more is refused, until one of them is closed. A hub that refuses the
+// subscription ends Listen with the reason, or Accept when it does so later,
+// and Accept ends when nc is closed for good. While nc reconnects it waits.
+func Listen(nc *nats.Conn, host string, most int) (*Listener, error) {
+	return listenOn(nc, dataChannel, host, most)
 }
 
-func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
+func listenOn(nc *nats.Conn, channel, host string, most int) (*Listener, error) {
 	if !hostToken(host) {
 		return nil, nats.ErrBadSubject
 	}
-	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan *conn, unaccepted), done: make(chan struct{})}
+	if most < 1 {
+		return nil, errors.New("a listener holds at least one stream")
+	}
+	l := &Listener{nc: nc, channel: channel, host: host, conns: make(chan *conn, unaccepted),
+		slots: make(chan struct{}, most), done: make(chan struct{})}
 	open, _, _ := subjects(channel, host)
 	sub, err := nc.SubscribeSync(open)
 	if err != nil {
@@ -471,8 +474,13 @@ func listenOn(nc *nats.Conn, channel, host string) (*Listener, error) {
 	l.open = sub
 	// Once the server has it an open comes; while the hub is unreachable, the client
 	// subscribes again as it reconnects.
-	if nc.IsConnected() {
-		_ = nc.Flush()
+	if nc.IsConnected() && nc.Flush() == nil { // so a hub that refuses it has said so
+		if m, err := sub.NextMsg(time.Nanosecond); err == nil {
+			l.opened(m)
+		} else if errors.Is(err, nats.ErrPermissionViolation) {
+			_ = sub.Unsubscribe()
+			return nil, err
+		}
 	}
 	go l.take()
 	return l, nil
@@ -487,10 +495,11 @@ func (l *Listener) take() {
 		}
 	}()
 	for {
-		m, err := l.open.NextMsgWithContext(context.Background())
+		m, err := l.open.NextMsg(time.Hour) // NextMsgWithContext hears no refusal that comes while it waits
 		switch {
 		case err == nil:
 			l.opened(m)
+		case errors.Is(err, nats.ErrTimeout):
 		case errors.Is(err, nats.ErrSlowConsumer), errors.Is(err, nats.ErrNoResponders):
 			// That one lost openings, or was none: a message that looks like the hub's own answer, which anyone
 			// who may open can send. The next is as good as any.
@@ -506,10 +515,11 @@ func (l *Listener) opened(m *nats.Msg) {
 		_ = m.Respond([]byte("bad open"))
 		return
 	}
-	if len(l.conns) == cap(l.conns) {
+	full := func() bool { return len(l.conns) == cap(l.conns) || len(l.slots) == cap(l.slots) }
+	if full() {
 		l.sweep()
 	}
-	if len(l.conns) == cap(l.conns) { // only Accept can change that, by making room
+	if full() { // from here on, only Accept and Close can change that, by making room
 		_ = m.Respond([]byte("busy"))
 		return
 	}
@@ -532,8 +542,8 @@ func (l *Listener) opened(m *nats.Msg) {
 		_ = m.Respond([]byte("no stream"))
 		return
 	}
-	c.name = name
-	c.allow(early)
+	l.slots <- struct{}{}
+	c.name, c.slots = name, l.slots
 	reply := &nats.Msg{Data: []byte("ok")}
 	if negotiated {
 		reply.Header = offer()
@@ -572,7 +582,6 @@ func (l *Listener) Accept() (net.Conn, error) {
 	select {
 	case c, ok := <-l.conns:
 		if ok {
-			c.allow(unread)
 			return c, nil
 		}
 	case <-l.done:
@@ -596,10 +605,13 @@ func (l *Listener) end(err error) {
 
 func (l *Listener) Addr() net.Addr { return addr(l.channel + "." + l.host) }
 
-// streamLen is a stream id's length: a NUID's.
+// streamLen is a stream id's length.
 const streamLen = 22
 
-// validStream is a stream id as Dial makes them: a NUID, 22 of 0-9, A-Z, a-z.
+// newStream is a new stream id: 22 random letters of A-Z and 2-7.
+func newStream() string { return rand.Text()[:streamLen] }
+
+// validStream is a stream id: 22 of 0-9, A-Z, a-z.
 func validStream(s string) bool {
 	return len(s) == streamLen && strings.Trim(s, nameLetters+"ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 }

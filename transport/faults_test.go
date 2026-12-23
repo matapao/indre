@@ -24,8 +24,9 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// gatewayFor serves conf on 127.0.0.1 until stop, which waits for it to return.
-func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string, stop func()) {
+// gatewayFor serves conf on 127.0.0.1 until the test ends, which waits for it
+// to return.
+func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string) {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -34,16 +35,15 @@ func gatewayFor(t *testing.T, nc *nats.Conn, conf GatewayConf) (address string, 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = Gateway(ctx, ln, nc, conf); close(done) }()
-	stop = func() {
+	t.Cleanup(func() {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
 			t.Error("the gateway didn't return")
 		}
-	}
-	t.Cleanup(stop)
-	return ln.Addr().String(), stop
+	})
+	return ln.Addr().String()
 }
 
 // getVia asks for name at address, over TLS that trusts pool.
@@ -75,7 +75,7 @@ func TestGatewaySaysWhatHappened(t *testing.T) {
 		t.Fatal(err)
 	}
 	cert, pool := selfSigned(t, "*."+zone)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Control: true, ConnZone: zone,
+	address := gatewayFor(t, connect(), GatewayConf{Control: true, ConnZone: zone,
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	for host, want := range map[string]int{"h1h1h1h1": http.StatusServiceUnavailable, "h2h2h2h2": http.StatusBadGateway} {
 		if got, err := getVia(t, address, NewName(host, zone), pool); err != nil || got != want {
@@ -92,7 +92,7 @@ func TestGatewaySaysWhatHappened(t *testing.T) {
 func TestGatewayAnswersItsOwnNames(t *testing.T) {
 	const own = "own.example"
 	cert, pool := selfSigned(t, own)
-	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+	address := gatewayFor(t, hub(t)(), GatewayConf{
 		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })},
 		Cert:  func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
 	})
@@ -105,7 +105,7 @@ func TestGatewayAnswersItsOwnNames(t *testing.T) {
 func TestGatewayHandsAConnectionOver(t *testing.T) {
 	const own = "own.example"
 	cert, pool := selfSigned(t, own)
-	address, _ := gatewayFor(t, hub(t)(), GatewayConf{
+	address := gatewayFor(t, hub(t)(), GatewayConf{
 		Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			c, rw, err := http.NewResponseController(w).Hijack()
 			if err != nil {
@@ -140,7 +140,7 @@ func TestGatewayHandsAConnectionOver(t *testing.T) {
 // too many. One that stops ends those nobody took.
 func TestStreamsWaitForAccept(t *testing.T) {
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestStreamsWaitForAccept(t *testing.T) {
 // listener.
 func TestListenerOutlivesAStrangeOpening(t *testing.T) {
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,14 +238,8 @@ func TestDialBeforeTheHub(t *testing.T) {
 			}()
 		}
 	}()
-	connecting := make(chan struct{})
-	var nc *nats.Conn
-	go func() {
-		defer close(connecting)
-		nc, err = ConnectHub("nats://"+ln.Addr().String(), nats.RetryOnFailedConnect(true), nats.Timeout(50*time.Millisecond),
-			nats.ReconnectWait(10*time.Millisecond), nats.MaxReconnects(-1))
-	}()
-	<-connecting
+	nc, err := ConnectHub("nats://"+ln.Addr().String(), nats.RetryOnFailedConnect(true), nats.Timeout(50*time.Millisecond),
+		nats.ReconnectWait(10*time.Millisecond), nats.MaxReconnects(-1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,13 +286,13 @@ func TestGatewayRefusesRoutesToNowhere(t *testing.T) {
 func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 	const name, passed = "edge.example", "fixed.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	cert, pool := selfSigned(t, name)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
+	address := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"}, Routes: map[string]string{passed: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	for _, reset := range []bool{false, true} {
 		c, err := (&tls.Dialer{Config: &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}}).DialContext(t.Context(), "tcp", address)
@@ -354,13 +348,13 @@ func TestGatewayTellsAResetFromAnEnd(t *testing.T) {
 func TestGatewayCallerEndsFirst(t *testing.T) {
 	const name = "edge.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	cert, pool := selfSigned(t, name)
-	address, _ := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
+	address := gatewayFor(t, connect(), GatewayConf{Edge: map[string]string{name: "h1h1h1h1"},
 		Cert: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }})
 	raw, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 	if err != nil {
@@ -471,16 +465,84 @@ func TestDialErrors(t *testing.T) {
 	}
 }
 
+// lateConn closes once the test lets it.
+type lateConn struct {
+	net.Conn
+	let chan struct{}
+}
+
+func (c lateConn) Close() error {
+	<-c.let
+	return c.Conn.Close()
+}
+
 // A gateway that stops has ended every stream it carried before it returns.
 func TestGatewayWaitsForItsStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		_, c := net.Pipe()
+		last := lateConn{c, make(chan struct{})}
+		ln := &oneConn{conn: make(chan net.Conn, 1), done: ctx.Done()}
+		ln.conn <- last
+		returned := make(chan error, 1)
+		go func() { returned <- Gateway(ctx, ln, nil, GatewayConf{}) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if len(returned) != 0 {
+			t.Error("it returned before the last had closed")
+		}
+		close(last.let)
+		if err := <-returned; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A caller has a while to say a name, and as long again until its stream is
+// open. A stream has half a day.
+func TestGatewayTimes(t *testing.T) {
+	const own = "own.example"
+	synctest.Test(t, func(t *testing.T) {
+		cert, pool := selfSigned(t, own)
+		conf := GatewayConf{Local: map[string]http.Handler{own: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _, _ = http.NewResponseController(w).Hijack() // and never closes it
+		})}}
+		// A pipe holds nothing, and the caller reads no ticket.
+		tc := &tls.Config{Certificates: []tls.Certificate{cert}, SessionTicketsDisabled: true, MinVersion: tls.VersionTLS12}
+		asks := &tls.Config{RootCAs: pool, ServerName: own, MinVersion: tls.VersionTLS12}
+		for name, tt := range map[string]struct {
+			does func(caller net.Conn)
+			want time.Duration
+		}{
+			"says no name":     {func(net.Conn) {}, 10 * time.Second},
+			"says it, no more": {func(c net.Conn) { _ = tls.Client(peekWriter{c}, asks).HandshakeContext(t.Context()) }, 10 * time.Second},
+			"has a long stream": {func(c net.Conn) {
+				_, _ = io.WriteString(tls.Client(c, asks), "GET / HTTP/1.1\r\nHost: "+own+"\r\n\r\n")
+			}, 12 * time.Hour},
+		} {
+			caller, c := net.Pipe()
+			start := time.Now()
+			go forward(t.Context(), c, nil, conf.nameTable(), tc, conf)
+			tt.does(caller)
+			_, _ = io.Copy(io.Discard, caller) // until the gateway closes it
+			if took := time.Since(start); took != tt.want {
+				t.Errorf("one that %s: %v", name, took)
+			}
+		}
+	})
+}
+
+// A gateway holds so many connections, and closes one more at once (I20).
+func TestGatewayHoldsSoMany(t *testing.T) {
 	const name = "fixed.example"
 	connect := hub(t)
-	ln, err := Listen(connect(), "h1h1h1h1")
+	ln, err := Listen(connect(), "h1h1h1h1", plenty)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	address, stop := gatewayFor(t, connect(), GatewayConf{Routes: map[string]string{name: "h1h1h1h1"}, Most: 1})
+	address := gatewayFor(t, connect(), GatewayConf{Routes: map[string]string{name: "h1h1h1h1"}, Most: 1})
 	dial := func() net.Conn {
 		c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 		if err != nil {
@@ -496,15 +558,119 @@ func TestGatewayWaitsForItsStreams(t *testing.T) {
 	if _, err := ln.Accept(); err != nil {
 		t.Fatal(err)
 	}
-	// One is all this gateway holds: the next is closed at once (I20).
 	second := dial()
 	_ = second.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := second.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("one connection too many was kept: %v", err)
 	}
-	stop()
 }
 
+// A peer that is gone for good can't say so. The hub does, at the next message
+// sent to it, and what the peer sent before that is still read.
+func TestStreamEndsWithoutItsPeer(t *testing.T) {
+	for _, flow := range []bool{true, false} {
+		a, b := flowPair(t)
+		for _, c := range []*conn{a, b} {
+			c.mu.Lock()
+			if !flow {
+				c.flow = nil
+			}
+			c.mu.Unlock()
+		}
+		_, err := b.Write([]byte("before"))
+		flowCheck(t, err)
+		flowCheck(t, b.nc.Flush())
+		b.nc.Close()
+		for { // the hub drops all of the host's subscriptions at once
+			// One that comes before that is answered by nobody, so none is waited for long.
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			c, err := Dial(ctx, a.nc, "testhost", nil)
+			cancel()
+			if errors.Is(err, ErrNoHost) {
+				break
+			}
+			if err == nil {
+				_ = c.Close()
+			}
+		}
+		_, err = a.Write([]byte("a question"))
+		flowCheck(t, err)
+		if got, err := io.ReadAll(a); string(got) != "before" || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("flow control %v: read %q, %v", flow, got, err)
+		}
+		if _, err := a.Write([]byte("another")); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("flow control %v: wrote to nobody: %v", flow, err)
+		}
+	}
+}
+
+// A host holds as many streams as its caller said, whether they are accepted
+// or not. One more is refused, until one of them closes.
+func TestListenerHoldsSoMany(t *testing.T) {
+	connect := hub(t)
+	ln, err := Listen(connect(), "h1h1h1h1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if n, _, err := ln.open.PendingLimits(); err != nil || n != 1024 {
+		t.Errorf("%d openings are kept for a host that stalls: %v", n, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gw := connect()
+	dial := func() (net.Conn, error) { return Dial(ctx, gw, "h1h1h1h1", nil) }
+	first, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // one that waits for Accept, and that ends there, makes room for the next
+		waits, err := dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = waits.Close()
+		if err := gw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		waiting := <-ln.conns
+		waiting.mu.Lock()
+		for waiting.err == nil {
+			waiting.changed.Wait()
+		}
+		waiting.mu.Unlock()
+		ln.conns <- waiting
+	}
+	if _, err := dial(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("one too many: %v", err)
+	}
+	_ = first.Close() // which frees nothing until the host closes its own end, and it does once
+	if _, err := taken.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the host still held it: %v", err)
+	}
+	_, _ = taken.Close(), taken.Close()
+	if _, err := dial(); err != nil {
+		t.Fatalf("after one closed: %v", err)
+	}
+	if _, err := dial(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("closed twice, it freed two: %v", err)
+	}
+	if _, err := Listen(connect(), "h2h2h2h2", 0); err == nil {
+		t.Error("a listener that holds nothing")
+	}
+}
+
+// A host hears that its hub refuses it, as it asks or later, or is gone for good.
 func TestListenerEndsWithItsHub(t *testing.T) {
 	accepted := func(ln net.Listener) error {
 		t.Helper()
@@ -518,9 +684,14 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 			return nil
 		}
 	}
-	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Users: []*server.User{
-		{Username: "host", Password: "host", Permissions: &server.Permissions{Subscribe: &server.SubjectPermission{Allow: []string{"tunnel.h1.*", "tunnel.h1.*.up"}}}},
-	}})
+	hub := func(port int, host string) *server.Options {
+		return &server.Options{Host: "127.0.0.1", Port: port, NoLog: true, NoSigs: true, Users: []*server.User{
+			{Username: "host", Password: "host", Permissions: &server.Permissions{
+				Subscribe: &server.SubjectPermission{Allow: []string{"tunnel." + host + ".*", "tunnel." + host + ".*.up"}}}},
+		}}
+	}
+	opts := hub(-1, "h1")
+	s, err := server.NewServer(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,27 +700,39 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 	if !s.ReadyForConnections(5 * time.Second) {
 		t.Fatal("nats server not ready")
 	}
-	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"))
+	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"), nats.ReconnectWait(10*time.Millisecond), nats.ReconnectJitter(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(nc.Close)
-	refused, err := Listen(nc, "h2")
-	if err != nil {
-		t.Fatal(err)
+	listen := func(host string) *Listener {
+		t.Helper()
+		l, err := Listen(nc, host, plenty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
 	}
-	if err := accepted(refused); !errors.Is(err, nats.ErrPermissionViolation) {
+	if _, err := Listen(nc, "h2", plenty); !errors.Is(err, nats.ErrPermissionViolation) {
 		t.Errorf("the hub refused the subscription: %v", err)
 	}
-	allowed, err := Listen(nc, "h1")
-	if err != nil {
+	before := listen("h1")
+	if err := s.ReloadOptions(hub(opts.Port, "h2")); err != nil { // which ends the connections it changes
 		t.Fatal(err)
 	}
-	nc.Close()
-	if err := accepted(allowed); !errors.Is(err, nats.ErrConnectionClosed) {
-		t.Errorf("the client closed for good: %v", err)
+	if err := accepted(before); !errors.Is(err, nats.ErrPermissionViolation) {
+		t.Errorf("the hub refused it later: %v", err)
 	}
-	if err := accepted(allowed); err == nil {
+	after := listen("h2")
+	stranger := hub(opts.Port, "h2")
+	stranger.Users[0].Password = "another"
+	if err := s.ReloadOptions(stranger); err != nil {
+		t.Fatal(err)
+	}
+	if err := accepted(after); !errors.Is(err, nats.ErrConnectionClosed) || !errors.Is(nc.LastError(), nats.ErrAuthorization) {
+		t.Errorf("the hub refused the sign-in: %v, for %v", err, nc.LastError())
+	}
+	if err := accepted(after); err == nil {
 		t.Error("an ended listener accepted again")
 	}
 }
