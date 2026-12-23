@@ -117,7 +117,7 @@ func TestEveryPackage(t *testing.T) {
 		from := map[string]string{}
 		for _, i := range tree.Imports {
 			p := strings.Trim(i.Path.Value, `"`)
-			name := path.Base(p)
+			name := strings.TrimSuffix(path.Base(p), ".go") // as nats.go's is nats
 			if i.Name != nil {
 				name = i.Name.Name
 			}
