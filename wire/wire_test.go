@@ -145,6 +145,7 @@ func TestInvalid(t *testing.T) {
 		nil, {1}, {1, 0}, {1, 0, 1}, {1, 0, 0, 0}, {1, 3, 0}, {1, Error, 0}, {1, Error, 1, 0xff},
 		{1, End, 1, 1}, {2, 0, 0}, {0, 0, 0}, {0x81, 0, 0, 0}, {1, 0, 0x80, 0}, {0xff, 0xff, 0xff, 0xff, 16, 0, 0},
 		{1, credit, 1, 0}, {1, credit, 1, 1}, {1, credit, 2, 0x81, 0}, {1, credit, 2, 1, 1},
+		append([]byte{1, Error, 0x81, 2}, bytes.Repeat([]byte("e"), 257)...),
 	} {
 		if _, err := session(t, 1).Receive(bad); err == nil {
 			t.Errorf("accepted %x", bad)
