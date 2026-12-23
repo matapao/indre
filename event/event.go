@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // Version is the only CloudEvents version an event is in.
@@ -43,13 +44,19 @@ type Event struct {
 // ErrNotEvent is what Decode returns for what isn't a JSON object at all.
 var ErrNotEvent = errors.New("not a CloudEvent in JSON")
 
-// Decode reads one event: a JSON object whose every member appears once,
-// with the attributes CloudEvents 1.0 names, each of its type, and extensions
-// named in lower-case letters and digits, each a string, an integer in 32
-// bits or a boolean. An attribute that is null is unset; data that is null is
-// the JSON null.
+// members are the ones an event has a field for. Any other is an extension.
+var members = []string{"specversion", "id", "source", "type", "subject", "datacontenttype", "dataschema", "time", "data", "data_base64"}
+
+// Decode reads one event: a JSON object in UTF-8 whose every member appears
+// once, with the attributes CloudEvents 1.0 names, each of its type, and
+// extensions named in lower-case letters and digits, each a string, an
+// integer in 32 bits or a boolean. An attribute that is null is unset; data
+// that is null is the JSON null.
 func Decode(b []byte) (Event, error) {
 	var e Event
+	if !utf8.Valid(b) { // Go's JSON takes other bytes in a string, and nobody could send them on as text
+		return e, ErrNotEvent
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
 	if t, err := d.Token(); err != nil || t != json.Delim('{') {
@@ -72,7 +79,7 @@ func Decode(b []byte) (Event, error) {
 		}
 		seen[name] = true
 		if string(raw) == "null" && name != "data" {
-			if name != "data_base64" && !validName(name) { // an extension's name, as set checks one with a value
+			if !slices.Contains(members, name) && !validName(name) {
 				return e, fmt.Errorf("%q isn't an attribute's name", name)
 			}
 			continue
@@ -116,7 +123,7 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 		if err := text(&e.Source); err != nil {
 			return err
 		}
-		if !Reference(e.Source) {
+		if !reference(e.Source) {
 			return errors.New("source must be a URI reference")
 		}
 	case "type":
@@ -129,7 +136,7 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 		if err := text(&e.DataSchema); err != nil {
 			return err
 		}
-		if u, err := url.Parse(e.DataSchema); err != nil || !u.IsAbs() {
+		if !absolute(e.DataSchema) {
 			return errors.New("dataschema must be an absolute URI")
 		}
 	case "time":
@@ -138,7 +145,7 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 			return err
 		}
 		t, err := time.Parse(time.RFC3339Nano, s)
-		if err != nil {
+		if err != nil || !writable(t) {
 			return errors.New("time must be RFC 3339")
 		}
 		e.Time = t
@@ -169,15 +176,27 @@ func (e *Event) set(name string, raw json.RawMessage, version *string) error {
 	return nil
 }
 
-// Reference says whether s is a URI reference, as a source must be.
-func Reference(s string) bool {
+// reference says whether s is a URI reference, as a source must be.
+func reference(s string) bool {
 	_, err := url.Parse(s)
 	return s != "" && err == nil
 }
 
+// absolute says whether s is an absolute URI, as a dataschema must be.
+func absolute(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.IsAbs()
+}
+
+// writable says whether t's year in UTC, as it is written, has four digits.
+func writable(t time.Time) bool {
+	year := t.UTC().Year()
+	return year >= 0 && year <= 9999
+}
+
 // validName says whether name may name an extension.
 func validName(name string) bool {
-	if name == "" || name == "data" || name == "data_base64" {
+	if name == "" || slices.Contains(members, name) {
 		return false
 	}
 	for _, c := range []byte(name) {
@@ -212,12 +231,16 @@ func (e *Event) UnmarshalJSON(b []byte) error {
 }
 
 // MarshalJSON writes the event, its extensions in the order of their names,
-// and its data as its bytes.
+// and its data as its bytes. It writes nothing Decode wouldn't take.
 func (e Event) MarshalJSON() ([]byte, error) {
-	if e.ID == "" || e.Source == "" || e.Type == "" {
+	switch {
+	case e.ID == "" || e.Source == "" || e.Type == "":
 		return nil, errors.New("id, source and type are required")
-	}
-	if e.Data != nil && (e.DataBase64 != nil || !json.Valid(e.Data)) {
+	case !reference(e.Source) || e.DataSchema != "" && !absolute(e.DataSchema):
+		return nil, errors.New("source must be a URI reference, and dataschema an absolute URI")
+	case !writable(e.Time):
+		return nil, errors.New("time must be in the years 0 to 9999")
+	case e.Data != nil && (e.DataBase64 != nil || !json.Valid(e.Data)):
 		return nil, errors.New("data must be JSON, and alone")
 	}
 	var b bytes.Buffer
@@ -269,6 +292,9 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		member("data_base64", base64.StdEncoding.EncodeToString(e.DataBase64))
 	}
 	b.WriteByte('}')
+	if !utf8.Valid(b.Bytes()) { // in data or an extension, which are written as they are
+		return nil, errors.New("an event is UTF-8")
+	}
 	return b.Bytes(), nil
 }
 

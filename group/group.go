@@ -50,9 +50,6 @@ func Message(e event.Event, source, kind string, from int) event.Event {
 	_ = out.SetExtension("inreplyto", nil)
 	out.Type = kind
 	out.Source = source + "/members/" + strconv.Itoa(from)
-	if !event.Reference(out.Source) {
-		out.Source = "" // none, never the sender's own
-	}
 	_ = out.SetExtension("from", from)
 	return out
 }

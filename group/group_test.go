@@ -56,9 +56,6 @@ func TestSender(t *testing.T) {
 	if channel != "23" || string(out.Data) != `{ "n": 7 }` || reply != "spoof" || in.Source != "/elsewhere" {
 		t.Fatal("stamping changed the input or the payload")
 	}
-	if out := Message(in, "/rooms/100%", "message", 4); out.Source != "" {
-		t.Fatalf("a source that can't be set left %q", out.Source)
-	}
 }
 
 func TestLimits(t *testing.T) {

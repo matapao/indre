@@ -139,10 +139,15 @@ func TestRejects(t *testing.T) {
 		`{` + head + `,"to":{"n":1}}`,
 		`{` + head + `,"to":["1"]}`,
 		`{` + head + `,"time":"yesterday"}`,
+		`{` + head + `,"time":"9999-12-31T23:59:59-01:00"}`, // the year 10000, in UTC
+		`{` + head + `,"time":"0000-01-01T00:00:00+01:00"}`,
 		`{` + head + `,"dataschema":"/relative"}`,
 		`{` + head + `,"data_base64":"!!"}`,
 		`{` + head + `,"data":1,"data_base64":"AA=="}`,
 		`{` + head + `,"subject":7}`,
+		"{" + head + `,"data":"` + "\xff" + `"}`, // not UTF-8, which no text frame may carry
+		"{" + head + `,"to":"` + "\xc3" + `"}`,
+		"{" + head + `,"data":{"` + "\xed\xa0\x80" + `":1}}`,
 	} {
 		if _, err := Decode([]byte(in)); err == nil {
 			t.Errorf("accepted %s", in)
@@ -162,6 +167,12 @@ func TestWriteRejects(t *testing.T) {
 		{ID: "1", Source: "/s", Type: "t", Data: json.RawMessage(`1`), DataBase64: []byte{1}},
 		{ID: "1", Source: "/s", Type: "t", Extensions: map[string]json.RawMessage{"Up": json.RawMessage(`1`)}},
 		{ID: "1", Source: "/s", Type: "t", Extensions: map[string]json.RawMessage{"n": json.RawMessage(`1.5`)}},
+		{ID: "1", Source: "/s", Type: "t", Extensions: map[string]json.RawMessage{"id": json.RawMessage(`"2"`)}},
+		{ID: "1", Source: "/s", Type: "t", Extensions: map[string]json.RawMessage{"to": json.RawMessage("\"\xff\"")}},
+		{ID: "1", Source: "/s", Type: "t", Data: json.RawMessage("\"\xff\"")},
+		{ID: "1", Source: "/100%", Type: "t"},
+		{ID: "1", Source: "/s", Type: "t", DataSchema: "/relative"},
+		{ID: "1", Source: "/s", Type: "t", Time: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)},
 	} {
 		if b, err := json.Marshal(e); err == nil {
 			t.Errorf("wrote %s", b)
@@ -185,7 +196,7 @@ func TestExtensions(t *testing.T) {
 	if n, _ := e.Text("n"); n != "-4" {
 		t.Fatal(n)
 	}
-	for name, v := range map[string]any{"Up": "x", "n": 1 << 40, "f": 1.5, "m": map[string]int{}} {
+	for name, v := range map[string]any{"Up": "x", "n": 1 << 40, "f": 1.5, "m": map[string]int{}, "id": "2", "specversion": "2", "time": nil} {
 		if e.SetExtension(name, v) == nil {
 			t.Errorf("set %s to %v", name, v)
 		}
@@ -236,7 +247,7 @@ func FuzzDecode(f *testing.F) {
 			t.Fatalf("wrote %s and can't read it: %v", out, err)
 		}
 		again, err := back.MarshalJSON()
-		if err != nil || !bytes.Equal(out, again) || !bytes.Equal(back.Data, e.Data) {
+		if err != nil || !bytes.Equal(out, again) || !bytes.Equal(back.Data, e.Data) || !back.Time.Equal(e.Time) {
 			t.Fatalf("round trip changed\n%s\n%s", out, again)
 		}
 	})
