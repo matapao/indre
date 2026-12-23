@@ -16,7 +16,8 @@ import (
 
 const (
 	Protocol   = "indre.wires.v1"
-	Window     = 64 << 10
+	Window     = 64 << 10 // the credit each direction of a wire starts with
+	Least      = 1 << 10  // what the smallest frame takes of it
 	MaxMessage = 5 + 1 + 3 + Window
 
 	Data      byte = 0
@@ -72,11 +73,13 @@ func decode(b []byte) (uint32, port.Frame, error) {
 	return id, f, nil
 }
 
-func cost(f port.Frame) int {
+// Cost is what f takes of its wire's credit: its length and at least Least,
+// or nothing for the end of a direction.
+func Cost(f port.Frame) int {
 	if f.Flags == End || f.Flags == Error {
 		return 0
 	}
-	return max(1024, len(f.Bytes))
+	return max(Least, len(f.Bytes))
 }
 
 type stream struct {
@@ -127,7 +130,7 @@ func (m *Mux) Send(id uint32, f port.Frame) error {
 	if s.writeEnd {
 		return ErrClosed
 	}
-	n := cost(f)
+	n := Cost(f)
 	last := len(s.out) - 1
 	replace := last >= 0 && f.Flags == Droppable && s.out[last].flags == Droppable
 	if replace {
@@ -137,7 +140,7 @@ func (m *Mux) Send(id uint32, f port.Frame) error {
 		return port.ErrFull
 	}
 	s.queued += n
-	out := outFrame{msg: encode(id, f), cost: cost(f), flags: f.Flags} // the caller's bytes copied as they are encoded
+	out := outFrame{msg: encode(id, f), cost: Cost(f), flags: f.Flags} // the caller's bytes copied as they are encoded
 	if replace {
 		s.out[last] = out
 	} else {
@@ -163,10 +166,10 @@ func (m *Mux) Receive(b []byte) (uint32, error) {
 		s.sent -= int(n)
 		return 0, nil
 	}
-	if s.readEnd || s.received+cost(f) > Window {
+	if s.readEnd || s.received+Cost(f) > Window {
 		return 0, ErrProtocol
 	}
-	s.received += cost(f)
+	s.received += Cost(f)
 	s.readEnd = f.Flags == End || f.Flags == Error
 	f.Bytes = bytes.Clone(f.Bytes)
 	s.in = append(s.in, f)
@@ -181,7 +184,7 @@ func (m *Mux) Read(id uint32) (port.Frame, bool) {
 	}
 	f := s.in[0]
 	s.in = slices.Delete(s.in, 0, 1)
-	s.grant += cost(f)
+	s.grant += Cost(f)
 	return f, true
 }
 

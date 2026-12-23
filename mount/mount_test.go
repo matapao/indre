@@ -185,6 +185,48 @@ func TestOptionalFramesLeaveRoom(t *testing.T) {
 	}
 }
 
+// A writer may have a wire's whole credit under way, and all of it finds room
+// at a reader that has yet to look, in small frames as in large ones.
+func TestBurstFits(t *testing.T) {
+	for _, size := range []int{0, 1, 1024, 1025, 40_000, wire.Window} {
+		var table Table
+		publisher := open(t, &table, "app", "x")
+		reader := open(t, &table, "app", "x")
+		frame := port.Frame{Bytes: make([]byte, size)}
+		for range wire.Window / wire.Cost(frame) {
+			if err := publisher.Publish(1, frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := reader.Err(); err != nil {
+			t.Errorf("a burst of frames of %d bytes: %v", size, err)
+		}
+	}
+}
+
+// What waits is counted in bytes, and is free again as soon as it is read.
+func TestWaitingBytes(t *testing.T) {
+	var table Table
+	publisher := open(t, &table, "app", "x")
+	reader := open(t, &table, "app", "x")
+	full := port.Frame{Bytes: make([]byte, wire.Window)}
+	for range minQueue {
+		if err := publisher.Publish(1, full); err != nil || reader.Err() != nil {
+			t.Fatal(err, reader.Err())
+		}
+	}
+	for range 3 {
+		<-reader.In()
+		if err := publisher.Publish(1, full); err != nil || reader.Err() != nil {
+			t.Fatal(err, reader.Err())
+		}
+	}
+	if err := publisher.Publish(1, port.Frame{}); err != nil {
+		t.Fatal(err)
+	}
+	ended(t, reader, port.ErrFull)
+}
+
 func TestAdmissionLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
