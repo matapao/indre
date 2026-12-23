@@ -27,8 +27,7 @@ func CheckHub(address string) error {
 // ConnectHub has one transport policy for hosts, the gateway and enrollment:
 // TLS 1.2 or newer and a verified certificate, whatever TLS settings opts
 // bring, except to this computer. A subscription the hub refuses ends what
-// waits for it instead of staying silent. A hub that refuses the sign-in is
-// tried again as one that is away is, since the fault may be the hub's.
+// waits for it instead of staying silent.
 func ConnectHub(address string, opts ...nats.Option) (*nats.Conn, error) {
 	if err := CheckHub(address); err != nil {
 		return nil, err
@@ -36,7 +35,7 @@ func ConnectHub(address string, opts ...nats.Option) (*nats.Conn, error) {
 	// The client's default handler logs subject names, including stream IDs, and its default queue takes half a
 	// megabyte for each subscription, so for each stream. This one holds a window many times over, and all opens.
 	all := []nats.Option{nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}), nats.PermissionErrOnSubscribe(true),
-		nats.SyncQueueLen(2 * opens), nats.IgnoreAuthErrorAbort()}
+		nats.SyncQueueLen(2 * opens)}
 	all = append(all, opts...)
 	if strings.HasPrefix(address, "tls://") {
 		all = append(all, hubTLS)

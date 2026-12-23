@@ -416,7 +416,7 @@ func dialOn(ctx context.Context, nc *nats.Conn, channel, host string, first []by
 	}
 	if err != nil {
 		// The host may hold the stream, its answer late or this end disconnected: end it there too. One that was
-		// stalled, and takes it later, has it until its own idle limit.
+		// stalled, and takes it later, hears at its first message that nobody is there.
 		resetStream(nc, prefix+".up")
 		_ = in.Unsubscribe()
 		return nil, err

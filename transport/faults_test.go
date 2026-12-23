@@ -516,7 +516,8 @@ func TestStreamEndsWithoutItsPeer(t *testing.T) {
 		flowCheck(t, b.nc.Flush())
 		b.nc.Close()
 		for { // the hub drops all of the host's subscriptions at once
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			// One that comes before that is answered by nobody, so none is waited for long.
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			c, err := Dial(ctx, a.nc, "testhost", nil)
 			cancel()
 			if errors.Is(err, ErrNoHost) {
@@ -600,57 +601,6 @@ func TestListenerHoldsSoMany(t *testing.T) {
 	}
 }
 
-// A hub that refuses a sign-in, for as long as it does, is tried again.
-func TestHubRefusesForAWhile(t *testing.T) {
-	account := func(password string) *server.Options {
-		return &server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Username: "host", Password: password}
-	}
-	opts := account("host")
-	s, err := server.NewServer(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go s.Start()
-	t.Cleanup(s.Shutdown)
-	if !s.ReadyForConnections(5 * time.Second) {
-		t.Fatal("nats server not ready")
-	}
-	refused := make(chan struct{}, 100)
-	nc, err := ConnectHub(s.ClientURL(), nats.UserInfo("host", "host"), nats.ReconnectWait(10*time.Millisecond), nats.ReconnectJitter(0, 0),
-		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
-			if errors.Is(err, nats.ErrAuthorization) {
-				refused <- struct{}{}
-			}
-		}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(nc.Close)
-	port := opts.Port
-	reload := func(password string) {
-		t.Helper()
-		o := account(password)
-		o.Port = port
-		if err := s.ReloadOptions(o); err != nil { // which ends the connections it no longer allows
-			t.Fatal(err)
-		}
-	}
-	reload("another")
-	for range 3 {
-		select {
-		case <-refused:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("gave up: %v", nc.Status())
-		}
-	}
-	reload("host")
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err := ready(ctx, nc); err != nil {
-		t.Fatalf("not back once the hub allowed it: %v", err)
-	}
-}
-
 // A host hears that its hub refuses it, as it asks or later, or is gone for good.
 func TestListenerEndsWithItsHub(t *testing.T) {
 	accepted := func(ln net.Listener) error {
@@ -705,9 +655,13 @@ func TestListenerEndsWithItsHub(t *testing.T) {
 		t.Errorf("the hub refused it later: %v", err)
 	}
 	after := listen("h2")
-	nc.Close()
-	if err := accepted(after); !errors.Is(err, nats.ErrConnectionClosed) {
-		t.Errorf("the client closed for good: %v", err)
+	stranger := hub(opts.Port, "h2")
+	stranger.Users[0].Password = "another"
+	if err := s.ReloadOptions(stranger); err != nil {
+		t.Fatal(err)
+	}
+	if err := accepted(after); !errors.Is(err, nats.ErrConnectionClosed) || !errors.Is(nc.LastError(), nats.ErrAuthorization) {
+		t.Errorf("the hub refused the sign-in: %v, for %v", err, nc.LastError())
 	}
 	if err := accepted(after); err == nil {
 		t.Error("an ended listener accepted again")
